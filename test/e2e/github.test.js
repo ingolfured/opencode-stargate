@@ -277,7 +277,9 @@ test("an unrelated PR push keeps verified marks but invalidates pending comments
   await publish()
   await ui.press("r", (s) => s.includes("Unrelated push") && s.includes("1/2 viewed"))
   await ui.press("R", /Analysis only/)
-  await ui.press(":submit\r", /recheck/i)
+  // The row already says "Needs recheck" before the send has been validated.
+  await ui.press(":submit\r", /Needs recheck · update or resolve flagged comments/)
+  await assert.rejects(box.read("created"), { code: "ENOENT" })
   await assert.rejects(box.read("outbox"), { code: "ENOENT" })
   await ui.press(esc, (s) => !s.includes("Review summary"))
   file.sha = "6".repeat(40)

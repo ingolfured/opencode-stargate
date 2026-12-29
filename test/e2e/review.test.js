@@ -167,7 +167,7 @@ test("Review from Home keeps drafts, rejects a stale comment and starts a sessio
   await ui.press(esc, review)
   await writeFile(join(box.root, "config.ts"), "export const timeout = 4321\n")
   await ui.press("R", /Review summary/)
-  await ui.press(":submit" + enter, /Needs recheck/)
+  await ui.press(":submit" + enter, /Needs recheck · update or resolve flagged comments/)
   await assert.rejects(box.read("created"), { code: "ENOENT" })
   await ui.press("x", /Nothing to send/)
   await ui.press(esc, (s) => s.includes("STARGATE") && !s.includes("Review summary"))
