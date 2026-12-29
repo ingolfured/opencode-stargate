@@ -33,12 +33,14 @@ export async function turnEnd(
       if (m.type === "idle") {
         end = { outcome: m.outcome, text: "" }
         last = false
-      } else if (
-        m.type === "user" &&
-        (run.messageID ? m.id === run.messageID : digest(m.text) === run.hash)
-      ) {
-        matched = true
-        break
+      } else if (m.type === "user") {
+        if (run.messageID ? m.id === run.messageID : digest(m.text) === run.hash) {
+          matched = true
+          break
+        }
+        // A crash may have lost the idle marker between prompts. Never
+        // attribute a later answer or its test results to this review.
+        end = undefined
       } else if (end && m.type === "assistant") {
         if (!last && m.finish === "stop" && !m.error && !m.retry) end.text = finalText(m)
         last = true
@@ -80,7 +82,7 @@ function observeFailures(end: End, message: Extract<SessionMessageInfo, { type: 
       if (item.type !== "text") continue
       const tail = stripVTControlCharacters(item.text.slice(-8192))
       const found = tail.match(
-        /^(?:FAILED \((?:failures|errors)=[1-9]\d*(?:, \w+=\d+)*\)|(?:ℹ|#) fail [1-9]\d*|[= ]*[1-9]\d* failed(?:, \d+ [a-z]+)* in [\d.]+s[= ]*)\r?$/gm,
+        /^(?:FAILED \((?:failures|errors)=[1-9]\d*(?:, \w+=\d+)*\)|(?:ℹ|#) fail [1-9]\d*|[= ]*(?:\d+ [a-z]+, )*[1-9]\d* (?:failed|errors?)(?:, \d+ [a-z]+)* in [\d.]+s[= ]*)\r?$/gm,
       )
       if (found)
         end.failures = [...found.map((line) => line.trim().slice(0, 120)), ...(end.failures ?? [])].slice(-12)
@@ -108,7 +110,7 @@ export function testResults(text: string) {
     if (!match) continue
     const status = match[1].toUpperCase() as TestResult["status"]
     const detail = label(match[2]).trim()
-    if (!detail || (status !== "NONE" && !/\S\s+\|\s+\S/.test(detail))) continue
+    if (!detail || (status === "PASS" && !/\S\s+\|\s+\S/.test(detail))) continue
     results.push({ status, detail })
   }
   return results

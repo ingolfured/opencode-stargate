@@ -218,3 +218,48 @@ test("runner failures survive a masked exit, retry and pagination but stay in th
   assert.doesNotMatch(JSON.stringify(b.run), /private/)
   assert.equal(b.notes[0].status, "sent")
 })
+
+test("a malformed failure cannot disappear behind a passing retry", () => {
+  const output = [
+    "TEST FAIL | npm test",
+    "TEST SKIP | slow suite",
+    "TEST BLOCKED | tool unavailable",
+    "TEST PASS | incomplete",
+    "TEST PASS | npm test | 12 passed",
+  ]
+  assert.deepEqual(testResults(output.join("\n")), [
+    { status: "FAIL", detail: "npm test" },
+    { status: "SKIP", detail: "slow suite" },
+    { status: "BLOCKED", detail: "tool unavailable" },
+    { status: "PASS", detail: "npm test | 12 passed" },
+  ])
+})
+
+test("pytest collection and fixture errors survive even with a successful shell exit", async () => {
+  const text = [
+    "=== 4 passed, 1 error in 1.50s ===",
+    "2 errors in 0.45s",
+    "3 passed, 2 errors, 1 warning in 23.01s",
+    "=== 4 passed, 1 warning in 1.50s ===",
+    "0 errors in 1.50s",
+    "1 passed, 0 errors in 1.50s",
+    "build log: 1 error in 2.0s",
+  ].join("\n")
+  const tool = {
+    type: "tool",
+    name: "shell",
+    state: { status: "completed", content: [{ type: "text", text }] },
+  }
+  const result = await turnEnd(client([[idle, { type: "assistant", content: [tool] }, user]]), run, signal)
+  assert.deepEqual(result.failures, text.split("\n").slice(0, 3))
+})
+
+test("a later prompt cannot complete a review that lost its idle event", async () => {
+  const other = { type: "user", id: "later", text: "Another prompt" }
+  const pages = [
+    [idle, reply("#1 addressed - Unrelated fix\nTEST PASS | npm test | passed"), other],
+    [reply("Partial", "tool-calls"), user],
+  ]
+  assert.equal(await turnEnd(client(pages), run, signal), "missing")
+  assert.equal(await turnEnd(client(pages), { ...run, messageID: undefined }, signal), "missing")
+})
