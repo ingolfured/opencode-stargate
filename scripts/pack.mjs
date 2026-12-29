@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { execFile } from "node:child_process"
-import { mkdtemp, readFile, rm, readdir, copyFile, mkdir, writeFile, cp } from "node:fs/promises"
+import { mkdtemp, readFile, rm, copyFile, mkdir, writeFile, cp } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { basename, join, resolve } from "node:path"
+import { files as listFiles } from "./files.mjs"
+import { basename, dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
@@ -57,7 +58,7 @@ export async function installArchive(temp) {
     .trimEnd()
     .split("\n")
     .map((file) => file.replace(/^package\//, ""))
-  const inputs = (await readdir("src")).filter((f) => /\.tsx?$/.test(f))
+  const inputs = await listFiles("src", /\.tsx?$/)
   const expected = [
     "README.md",
     "LICENSE",
@@ -65,7 +66,7 @@ export async function installArchive(temp) {
     ...inputs.map((f) => "dist/" + f.replace(/\.tsx?$/, ".js")),
   ]
   assert.deepEqual(files.sort(), expected.sort(), "unexpected archive contents")
-  assert.ok(bytes.length < 100 * 1024, "compressed plugin exceeds 100 KiB")
+  assert.ok(bytes.length < 100 * 1024, "compressed plugin exceeds 100 KiB (" + bytes.length + " bytes)")
   const consumer = join(temp, "consumer")
   await npm(
     temp,
@@ -92,9 +93,9 @@ export async function installArchive(temp) {
         const spec = m[1]
         if (spec.startsWith("node:") || runtime.has(spec)) continue
         assert.ok(spec.startsWith("."), "unavailable runtime dependency " + spec)
-        const dependency = resolve(dir, "dist", spec)
+        const dependency = resolve(dir, dirname(name), spec)
         assert.ok(
-          expected.some((file) => join(dir, file) === dependency),
+          expected.some((file) => file.startsWith("dist/") && join(dir, file) === dependency),
           "missing packaged import " + spec,
         )
       }

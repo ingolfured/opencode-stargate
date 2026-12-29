@@ -8,11 +8,12 @@
     "./tui": "./dist/tui.js"
   },
   "files": [
-    "dist/*.js"
+    "dist/**/*.js"
   ],
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
+    "check:modules": "node scripts/modules.mjs",
     "lint": "oxlint --deny-warnings src test scripts build.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -20,9 +21,9 @@
     "test:unit": "npm run build && node scripts/tests.mjs unit",
     "test:integration": "npm run build && node scripts/tests.mjs integration",
     "test:coverage": "npm run build && node scripts/tests.mjs coverage",
-    "test:e2e": "npm run build && node --test --experimental-test-isolation=none --test-timeout=45000 test/e2e/*.test.js",
+    "test:e2e": "npm run build && node scripts/tests.mjs e2e",
     "check:package": "npm run build && node scripts/pack.mjs",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test:coverage && npm run check:package",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run check:modules && npm run test:coverage && npm run check:package",
     "verify": "npm run check && npm run test:e2e",
     "prepack": "npm run build",
     "package:preview": "npm run verify && node scripts/pack.mjs --save",
@@ -55,7 +56,7 @@
       "parse5": "8.1.1"
     }
   },
-  "description": "Fullscreen file explorer, syntax reader, ripgrep search and Vim editing for the OpenCode terminal.",
+  "description": "Explore files, review Git and GitHub changes and send feedback to your agent in the OpenCode terminal.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ingolfured/opencode-stargate.git"

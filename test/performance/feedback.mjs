@@ -17,11 +17,11 @@ import {
   saveNote,
   progress,
   toggleMark,
-} from "../../dist/review-feedback.js"
-import { pullFiles } from "../../dist/github.js"
-import { reports, testResults } from "../../dist/review-turn.js"
-import { compare, repository } from "../../dist/review.js"
-import { checkpoint, discard, snapshot, verifyFixes } from "../../dist/review-store.js"
+} from "../../dist/review/feedback.js"
+import { pullFiles } from "../../dist/github/pulls.js"
+import { reports, testResults } from "../../dist/review/turn.js"
+import { compare, repository } from "../../dist/git/comparison.js"
+import { checkpoint, discard, snapshot, verifyFixes } from "../../dist/review/store.js"
 import { feature, git } from "../support/review.js"
 const files = Array.from({ length: 1000 }, (_, i) => ({
   file: "src/lib" + (i % 10) + "/module-" + i + ".ts",

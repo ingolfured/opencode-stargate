@@ -1,6 +1,69 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { createSignal, Show } from "solid-js"
-import { LocalPanel } from "./explorer.js"
+import { createSignal, Show, createMemo, onCleanup, createEffect, untrack } from "solid-js"
+import { realpath } from "node:fs/promises"
+import type { KeyEvent } from "@opentui/core"
+import { type Props, locationFor, isToggleKey, local } from "./common/host.js"
+import { Workspace } from "./explorer/workspace.js"
+import { Review } from "./review/panel.js"
+
+function LocalPanel({ ctx, panel, switchView, review, github }: Props & { review: boolean }) {
+  const [base, ready] = createSignal("")
+  const [status, report] = createSignal("Checking local directory…")
+  let disposed = false
+  const directory = createMemo(() => locationFor(ctx, panel.sessionID)?.directory)
+  function close(e: KeyEvent) {
+    if (!panel.focused || base() || e.eventType === "release") return
+    e.preventDefault()
+    e.stopPropagation()
+    if (
+      e.name === "escape" ||
+      e.name === "q" ||
+      (isToggleKey(e, github ? "g" : review ? "r" : "e") && !e.repeated)
+    )
+      panel.close()
+  }
+  ctx.renderer.keyInput.prependListener("keypress", close)
+  onCleanup(() => {
+    disposed = true
+    ctx.renderer.keyInput.off("keypress", close)
+  })
+  createEffect(() => {
+    const dir = directory()
+    // Home can finish resolving /cd after the page mounts. Rebind to the
+    // resolved location and cancel the old workspace's reads on unmount.
+    if (panel.sessionID && base()) return
+    if (!panel.sessionID) ready("")
+    if (!dir) return
+    untrack(() => local(ctx))
+      .then(async (ok) => {
+        if (!ok) {
+          report("Only local OpenCode sessions are supported.")
+          return
+        }
+        const root = await realpath(dir)
+        if (!disposed && directory() === dir) ready(root)
+      })
+      .catch(() => report("Could not verify the local directory."))
+  })
+  return (
+    <Show when={base()} keyed fallback={<text>{" Stargate   " + status() + "   Esc Close"}</text>}>
+      {(path) =>
+        review ? (
+          <Review
+            github={github}
+            ctx={ctx}
+            panel={panel}
+            switchView={switchView}
+            base={path}
+            sessionDir={directory()!}
+          />
+        ) : (
+          <Workspace ctx={ctx} panel={panel} base={path} sessionDir={directory()!} switchView={switchView} />
+        )
+      }
+    </Show>
+  )
+}
 
 const pluginID = "opencode-stargate"
 const explorer = "stargate.explorer"

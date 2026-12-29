@@ -4,8 +4,8 @@ import { closeSync, openSync } from "node:fs"
 import { join } from "node:path"
 import { monitorEventLoopDelay } from "node:perf_hooks"
 import { setTimeout as sleep } from "node:timers/promises"
-import { directory, flatten } from "../../dist/files.js"
-import { search } from "../../dist/search.js"
+import { directory, flatten } from "../../dist/common/files.js"
+import { search } from "../../dist/common/search.js"
 import { tempDirectory } from "../support/temp.js"
 
 test("100,000 files in one folder with no background index", { timeout: 180000 }, async (t) => {

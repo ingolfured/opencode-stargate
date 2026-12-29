@@ -34,7 +34,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ripgrep vim libglib2.0-bin imagemagick librsvg2-bin poppler-utils
           npm ci --ignore-scripts --no-audit --no-fund
-      - name: Check formatting, lint, types, coverage and archive
+      - name: Check formatting, lint, types, module boundaries, coverage and archive
         run: npm run check
       - name: Audit locked dependencies
         if: matrix.node == '26.x'
@@ -52,6 +52,9 @@ jobs:
       - name: Exercise the packaged plugin in real terminals
         if: matrix.node == '26.x'
         run: npm run test:e2e
+      - name: Check review performance on manual runs
+        if: github.event_name == 'workflow_dispatch' && matrix.node == '26.x'
+        run: npm run bench:feedback
       - name: Exercise a 100,000-file directory on manual runs
         if: github.event_name == 'workflow_dispatch' && matrix.node == '26.x'
         run: npm run test:large

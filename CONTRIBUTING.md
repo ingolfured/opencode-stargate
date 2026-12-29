@@ -1,21 +1,31 @@
 # Developing Stargate
 
-Work in a Linux checkout with Node 26.4 or newer, npm, Git, ripgrep and tar. The terminal tests also need Python 3, Vim and OpenCode 2.6.7 on `PATH`. Python uses only the standard library. Use `npm ci --ignore-scripts` to install the pinned development dependencies. Build with `npm run build`. The local plugin loads `dist/tui.js`.
+Pull requests are welcome. Fork the repository, branch from `master` and open a PR against `master`. Keep each PR focused on one problem. For a large change, an issue is a good place to agree on scope first. Contributions are covered by the [MIT licence](LICENSE).
+
+Describe the user-visible change, how to reproduce it and the checks you ran. Mention any skipped or failing checks. A screenshot helps with terminal changes. Remove personal paths, tokens and conversation content before sharing.
+
+## Local setup
+
+Work in a Linux checkout with Node 26.4 or newer, npm, Git, ripgrep and tar. The terminal tests also need Python 3, Vim and OpenCode 2.6.7 on `PATH`. For the full suite install GIO, ImageMagick, librsvg and Poppler utilities. Python uses only the standard library. See the [CI workflow](.github/workflows/ci.yml) for Ubuntu package names. Use `npm ci --ignore-scripts` to install the pinned development dependencies. Build with `npm run build`. The local plugin loads `dist/tui.js`.
+
+See the [module map](documentation/README.md#module-boundaries) before adding an import. Put tests in the matching module under `test/unit/`, `test/integration/` or `test/e2e/`. Shared fixtures belong in `test/support/`.
 
 ## Pick a check
 
-| Command                    | What it checks                                                                                              |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `npm run test:unit`        | Keyboard decoding, sequences, navigation, selections, theme mapping and search scoring                      |
-| `npm run test:integration` | Temporary folders, Solid tree state, ripgrep, clipboard adapters, Git and session routing                   |
-| `npm test`                 | Both suites above                                                                                           |
-| `npm run test:coverage`    | The same tests with enforced shared-module coverage                                                         |
-| `npm run check:package`    | Allowed archive contents, plugin entry, dependency boundaries, size and offline installation                |
-| `npm run check`            | Formatting, lint with zero warnings, TypeScript, coverage and package validation                            |
-| `npm run test:e2e`         | The packed plugin inside real, disposable OpenCode TUIs                                                     |
-| `npm run verify`           | All standard checks, including terminal tests                                                               |
-| `npm run perf:review`      | Opt-in [terminal performance review](performance/README.md) with per-sample output and percentile summaries |
-| `npm run test:large`       | An opt-in 100,000-file test with timing and memory diagnostics                                              |
+| Command                    | What it checks                                                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `npm run test:unit`        | Keyboard decoding, sequences, navigation, selections, theme mapping and search scoring                                    |
+| `npm run test:integration` | Temporary folders, Solid tree state, ripgrep, clipboard adapters, Git and session routing                                 |
+| `npm test`                 | Both suites above                                                                                                         |
+| `npm run test:coverage`    | The same tests with enforced shared-module coverage                                                                       |
+| `npm run check:package`    | Allowed archive contents, plugin entry, dependency boundaries, size and offline installation                              |
+| `npm run check:modules`    | Module dependencies and circular imports                                                                                  |
+| `npm run check`            | Formatting, lint with zero warnings, TypeScript, module boundaries, coverage and package validation                       |
+| `npm run test:e2e`         | The packed plugin inside real, disposable OpenCode TUIs                                                                   |
+| `npm run verify`           | All standard checks, including terminal tests                                                                             |
+| `npm run bench:feedback`   | Offline review benchmarks for notes, messages, GitHub patches, reports and Git snapshots with warm-up and median budgets  |
+| `npm run perf:review`      | Opt-in [terminal performance review](documentation/performance/README.md) with per-sample output and percentile summaries |
+| `npm run test:large`       | An opt-in 100,000-file test with timing and memory diagnostics                                                            |
 
 Run `npm run format` to apply formatting. The approved design is excluded from automated reformatting.
 
@@ -33,7 +43,7 @@ The large-folder test creates and removes 100,000 empty files under the system t
 
 ## Making changes
 
-- Start with a failing test for the behaviour being changed. Use the [interaction guide](design/interaction.md) and [release checks](design/engineering.md#release-checks) to identify the intended behaviour.
+- Start with a failing test for the behaviour being changed. Use the [interaction guide](documentation/design/interaction.md) and [release checks](documentation/design/engineering.md#release-checks) to identify the intended behaviour.
 - Keep public OpenCode calls at the plugin boundary. Use host-supplied colours and runtime modules. Do not import private OpenCode components.
 - Update help and the keyboard guide when a binding changes. Preserve native drafts and test cancellation, including repeated Ctrl+C.
 - Keep Git fixtures local and independent of the developer's remotes. Use disposable paths for editor tests.
