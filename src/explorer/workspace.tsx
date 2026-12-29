@@ -33,6 +33,7 @@ import {
 import { basename, dirname, relative, resolve } from "node:path"
 import {
   folderHint,
+  toolMissing,
   extension,
   language,
   readSource,
@@ -903,6 +904,10 @@ export function Workspace({
         location() !== sessionDir
       )
         return
+      if (toolMissing("vim")) {
+        notice("Install Vim to edit · browsing still works")
+        return
+      }
       say("")
       // The tree can be on a folder while the reader still shows a file.
       if (tree.current()?.path !== s.path) void tree.reveal(s.path)

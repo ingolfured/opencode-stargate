@@ -22,7 +22,7 @@ test("ripgrep honours ignore rules and a missing executable has its own state", 
   assert.equal((await query(dir, "secret", true, true)).items.length, 1)
   env(t, "PATH", dir)
   const missing = await query(dir, "public")
-  assert.match(missing.status, /Cannot start ripgrep/)
+  assert.match(missing.status, /Install ripgrep \(rg\)/)
   assert.equal(missing.items.length, 0)
 })
 test("content matches use editor columns after multibyte text, not raw byte offsets", async (t) => {
@@ -127,7 +127,7 @@ test("missing ripgrep never leaves a pending filename scan or an empty cache ent
       cache,
     ),
   )
-  assert.match(result.status, /Cannot start ripgrep/)
+  assert.match(result.status, /Install ripgrep \(rg\)/)
   assert.equal(cache.current, undefined)
 })
 test("streamed filename search skips traversal and discards incomplete discovery", async (t) => {

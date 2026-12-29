@@ -1,12 +1,32 @@
 # OpenCode Stargate
 
-**Explore your codebase, review your agent's changes and leave feedback without leaving OpenCode.**
+Explore files, review a branch and ask your agent to fix selected lines, all in the OpenCode terminal.
 
-**Preview · Linux · OpenCode 2.6.7**
+**Early preview · 0.0.1 · Linux · tested on OpenCode 2.6.7 and 2.7.0**
 
-Stargate opens a fullscreen file tree in OpenCode. Browse highlighted source and rendered Markdown, press `Enter` to edit in Vim, or press `Tab` to read and copy lines for the agent.
+## Installation
 
-**Alt+R** reviews your local branch, including the agent’s commits and uncommitted changes. **Alt+G** opens the branch’s GitHub PR in the same viewer. OpenCode’s own `/diff` remains available.
+Install the npm preview globally with the command below once it is available. Before the first release, [build from source](documentation/installation.md#from-a-checkout).
+
+```sh
+opencode plugin add opencode-stargate@next
+```
+
+Start a fresh local OpenCode window in your project. No separate Node.js installation, npm account or configuration edits are needed for the packaged plugin.
+
+| Open from an empty prompt | What you can do                                                                   |
+| ------------------------- | --------------------------------------------------------------------------------- |
+| **Alt+E** or `/sge`       | Browse files, preview Markdown, search and edit in Vim                            |
+| **Alt+R** or `/sgr`       | Review commits and uncommitted changes together, then send comments to your agent |
+| **Alt+G** or `/sgg`       | Try the experimental read-only GitHub PR viewer                                   |
+
+Press **?** for shortcuts, **F1** while typing or **Esc** to go back. Features and shortcuts, especially GitHub review, may change. OpenCode’s own `/diff` stays available.
+
+![Stargate in OpenCode showing a file tree, fuzzy search, a branch diff and a private comment](documentation/media/tour.gif)
+
+[Explorer screenshot](documentation/media/explorer.png) · [Review screenshot](documentation/media/review.png) · [Optional tools and troubleshooting](documentation/installation.md)
+
+Git powers branch review, ripgrep (`rg`) powers search and Vim enables editing. File browsing works without them. To update the preview, run `opencode plugin update opencode-stargate@next`. To uninstall, run `opencode plugin remove opencode-stargate@next`.
 
 ## Try it
 
@@ -51,34 +71,12 @@ GitHub access is read-only. Stargate uses `GH_TOKEN`, `GITHUB_TOKEN` or the GitH
 
 ### Leave feedback
 
-1. In the tree, press `c` to comment on a file. In the patch, use `j/k` or click a line, then press `c`. For a range, press `V`, move, then press `c`. Removed lines use the old numbers. Added and context lines use the new numbers. Select each side and hunk separately.
-2. Check the path and excerpt. Enter inserts a newline. **Ctrl+Enter** or **F2** saves the comment locally. `Esc` keeps unfinished text as a draft. `F1` opens help. A dot marks a file with notes.
-3. Press `m` to mark a file viewed and advance to the next unseen file. Press it again on a viewed file to unmark it. Use `s` to skip with a reason. Changed content clears the matching mark on refresh. After a push, GitHub marks carry over when the path, file ID and patch still match. Recheck pending notes against the new revision.
-4. **R** or `:review` opens the summary at any time. Marking the last file opens it too. Enter visits a note. `e` edits it, `x` excludes a pending note as a draft, and `z` resolves or reopens a note. If a location needs rechecking, exclude the old note and add a new one on the current code.
-5. **P** previews the exact outgoing message. From the summary only, **Ctrl+Enter** or **:submit** sends pending comments in one request. While Stargate prepares a checkpoint, `Esc` or `Ctrl+C` cancels and keeps your notes. Once the status says Sending, wait for confirmation. Partial reviews are fine. Check the target first. Home creates a new session on explicit send. A chat uses its current idle session. The selected excerpts and comments go to the configured agent and potentially its model provider. Stargate never posts review comments to GitHub.
+1. Press `c` on a file or line. To comment on a range, press `V`, move and press `c`.
+2. Save locally with `F2` or `Ctrl+Enter`. Press `m` to mark a file viewed.
+3. Press `R` for the summary, then `P` to inspect the exact outgoing message. From the summary, `Ctrl+Enter` sends it to your agent. Home creates a session only on send. Your comments and excerpts may reach your model provider.
+4. Reopen with `Alt+R`. Review waits for the entire agent turn, including retries and commits. Check the diff, inspect the test report with `R` then `T` and press `z` to resolve a thread.
 
-### Verify a fix
-
-Press **Alt+R** after sending. If the prompt is queued or running, Review waits and opens automatically when OpenCode finishes. `Esc` returns to chat and `Alt+E` still opens Explorer. You can leave and come back. Commits, tool calls, retries and streamed messages do not unlock the diff.
-
-**Since last review** compares the submitted version with the current files, even after several agent commits. Use `d` for **All** to see the whole feature and its own viewed marks. If delivery is uncertain, check the original chat and use `P` to match the message. In the summary, type `:accepted` to record confirmed delivery or `:unsent` only after verifying it never arrived. Neither action sends a message.
-
-The original comment and the agent's reported result appear above the diff. **Yellow** means the agent explicitly reported a fix in its final answer. **Green** means you resolved the thread. An open question, an unrecognized reply or a missing report stays unverified. Marking a file viewed is independent.
-
-| Key                 | Action                                                                              |
-| ------------------- | ----------------------------------------------------------------------------------- |
-| `,` / `.`           | Previous or next open thread in this file                                           |
-| `z`                 | Resolve the displayed thread. In the summary, resolve or reopen the selected thread |
-| `c`                 | Reply to the displayed thread. Without one, start a comment                         |
-| `C` or `V` then `c` | Start a separate comment                                                            |
-| `R` then `t`        | Read the selected discussion, including previous attempts and full reviewer text    |
-| `R` then `T`        | Inspect the agent’s test report for the latest handoff                              |
-
-The agent is asked to list exact test commands, filters, results and failing tests, including unsuccessful attempts and reruns. Missing reports, skipped checks and blockers stay visible. Stargate also flags common Python and Node test failure summaries in recent shell output, even if a pipeline exited successfully. These hints can include earlier attempts and can miss unfamiliar or truncated output. Check the chat for full logs.
-
-Follow-ups get their own numbers and refer to the earlier comment. Only pending comments go into the next request. Use the summary for comments on unchanged files. After an interrupted or failed prompt, check the warning and any partial edits. No comment is automatically resolved. If a completion record is missing, check the original chat first. Press `F2` on that screen only if you know the prompt stopped. A queued or active prompt cannot be cleared this way.
-
-Review data lives under `$XDG_STATE_HOME/opencode-stargate/reviews` (normally `~/.local/state/opencode-stargate/reviews`), separate for each worktree and branch. It includes local notes, excerpts, agent replies, the latest test report, the target session and message IDs, marks and a private Git tree for the last accepted review. Uncommitted content is limited to 16 MiB and 512 changed paths. Sensitive filenames, binary changes, links and submodules can prevent an exact snapshot. Stargate warns before offering to send without one. Filename checks cannot identify every secret. Inspect feedback before sending.
+The [feedback guide](documentation/feedback.md) covers drafts, local storage, snapshot limits and recovery after an uncertain send. Review notes stay off GitHub.
 
 ### Read Markdown or edit a file
 
@@ -130,36 +128,6 @@ Use `Ctrl+D` and `Ctrl+U` for half a page down and up in the tree, reader, visua
 Folder arrows show collapsed `▶` and expanded `▼` folders. Muted rows distinguish empty folders `○` from folders with only filtered entries `◐`. Press `.` to toggle dotfiles. Stargate always hides `.git`.
 
 Click a folder or file in the tree, click the reader to focus it, and scroll the pane under the mouse. Drag the divider to resize. The prompt accepts plain text only. Pasted slash commands and shell prefixes are message text. If delivery is uncertain, check the chat before retrying. Stargate keeps drafts in memory per session or, when opened from Home, per starting directory. Navigation is stored by directory in OpenCode's plugin storage.
-
-## Installation
-
-The preview is available as a local build or a standalone archive. There is no published npm release yet.
-
-**From an archive**
-
-Place the supplied `.tgz` and `.sha256` files together. Check the digest, then extract into an empty directory. OpenCode provides the runtime. No development dependencies are needed.
-
-```sh
-sha256sum --check opencode-stargate-0.1.0-alpha.1.tgz.sha256
-mkdir opencode-stargate
-tar -xzf opencode-stargate-0.1.0-alpha.1.tgz -C opencode-stargate --strip-components=1
-```
-
-**From a checkout**
-
-Use Node 26.4 or newer and npm. Run `npm ci --ignore-scripts` followed by `npm run build`. Rebuild after editing the source.
-
-**Enable Stargate**
-
-In the OpenCode CLI config (on Linux, usually `~/.config/opencode/cli.json`), add an entry to the existing `plugins` array using the absolute path to this project. Keep the directory in place while registered. To disable it, remove just that entry and restart the TUI.
-
-```json
-{
-  "plugins": [{ "package": "/absolute/path/to/opencode-stargate" }]
-}
-```
-
-Restart the TUI after changing the configuration. Use `"options": { "embeddedVim": false }` beside `package` to prefer the same-terminal external editor. The global commands are `stargate.explore`, `stargate.review` and `stargate.github`. Running a new shell or service on a remote machine is outside this preview.
 
 ## Preview boundaries
 

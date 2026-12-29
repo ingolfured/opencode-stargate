@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process"
 import { join, sep } from "node:path"
 import { StringDecoder } from "node:string_decoder"
-import { inside, label, type Point } from "./files.js"
+import { inside, label, toolMissing, type Point } from "./files.js"
+
+const missingSearch = "Install ripgrep (rg) to search files"
 
 export type Hit = Point & { path: string; detail: string; score: number }
 export type Results = { items: Hit[]; status: string }
@@ -113,11 +115,11 @@ function filenames(
       }
       deadline = now + 3
     }
-    let failed = false
+    let failure: string | undefined
     if (child) {
       const exit = new Promise<number | null>((resolve) => {
-        child.once("error", () => {
-          failed = true
+        child.once("error", (error: NodeJS.ErrnoException) => {
+          failure = error.code === "ENOENT" ? missingSearch : "Cannot start ripgrep (rg)"
         })
         child.once("close", resolve)
       })
@@ -159,7 +161,7 @@ function filenames(
       }
       const code = await exit
       if (stopped) return
-      if (failed) return emit("Cannot start ripgrep (rg)")
+      if (failure) return emit(failure)
       if (!limited && code !== 0 && code !== 1) return emit("Incomplete · check access")
       if (!limited && cache && cache.generation === generation && names.length === seen)
         cache.current = { root, hidden, names, expires: performance.now() + 30000 }
@@ -205,6 +207,10 @@ export function search(
 ) {
   if (!query) {
     send({ items: [], status: "Type to search" })
+    return () => {}
+  }
+  if (toolMissing("rg")) {
+    send({ items: [], status: missingSearch })
     return () => {}
   }
   const flags = ["--no-config", "--no-follow", "--glob", "!.git", ...(hidden ? ["--hidden"] : [])]
@@ -295,8 +301,8 @@ export function search(
       fast ? 8 : 45,
     )
   })
-  child.on("error", () => {
-    emit("Cannot start ripgrep (rg)")
+  child.on("error", (error: NodeJS.ErrnoException) => {
+    emit(error.code === "ENOENT" ? missingSearch : "Cannot start ripgrep (rg)")
     stop()
   })
   child.on("close", (code) => {

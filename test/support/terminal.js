@@ -17,7 +17,7 @@ export const sample = [
 export async function fixture(t, { receiver = false, external = false, startHome = false } = {}) {
   const disposers = []
   const home = await tempDirectory(t, disposers)
-  const { dir } = await installArchive(home)
+  const { dir } = await installArchive(home, process.env.STARGATE_ARCHIVE)
   const root = join(home, "sample")
   const src = join(root, "src")
   const bin = join(home, "bin")
@@ -44,7 +44,12 @@ export async function fixture(t, { receiver = false, external = false, startHome
   ]
   if (!startHome) plugins.push({ package: await plugin("seed") })
   await writeFile(join(cfg, "cli.json"), JSON.stringify({ theme: { name: "aura" }, plugins }))
-  const env = {
+  const env = terminalEnv(home, bin)
+  return { home, root, file, env, startHome, disposers, read: (name) => readFile(join(home, name), "utf8") }
+}
+
+export function terminalEnv(home, bin) {
+  return {
     HOME: home,
     USER: "tester",
     SHELL: "/bin/sh",
@@ -63,7 +68,6 @@ export async function fixture(t, { receiver = false, external = false, startHome
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CEILING_DIRECTORIES: home,
   }
-  return { home, root, file, env, startHome, disposers, read: (name) => readFile(join(home, name), "utf8") }
 }
 
 export async function terminal(t, project, cols = 108, rows = 28) {
