@@ -104,6 +104,9 @@ export type Book = {
   attempt?: Attempt
 }
 export const emptyBook = (review: string): Book => ({ version: 1, revision: 0, review, marks: {}, notes: [] })
+// A PR has its own book. Marks follow verified file content across pushes,
+// whereas unsent comments must still match the exact published revision.
+export const markSource = (s: Comparison) => (s.pull ? "github" : sourceID(s))
 export const markID = (source: string, file: string) => JSON.stringify([source, file])
 export const protectedFile = (f: Change) => sensitive(f.file) || !!(f.previous && sensitive(f.previous))
 
@@ -216,7 +219,7 @@ export function location(n: Note) {
   )
 }
 export function progress(s: Comparison, book: Book, stamps: Map<string, string>) {
-  const source = sourceID(s)
+  const source = markSource(s)
   const viewed = new Set<string>(),
     skipped = new Set<string>(),
     todo: string[] = []

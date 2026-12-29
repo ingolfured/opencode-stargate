@@ -49,7 +49,7 @@ Press **Alt+G** or **/sgg** for the current branch’s PR on GitHub.com. From ei
 
 - **t** opens the description, inline comments, reviews and conversation. Use `j/k` to choose an item, `Ctrl+D/U` to scroll and `Enter` to jump to an inline comment’s location.
 - **c** in the discussion quotes just that item and its matching source line when available. Add your own private note. In the diff, comment on lines or files as usual. **R** then **P** previews the handoff to OpenCode. GitHub remains read-only, including when you mark a file viewed or resolve a local note.
-- **r** keeps the last patch visible while reloading GitHub. Checks and discussion load separately from the diff. **gs** shows the base and head, CI and review summary and any unavailable data. The viewer uses GitHub patches, never checks out a PR and leaves local edits out of the diff. Missing patches stay unavailable. PRs above 3,000 files or the 12 MiB response budget can’t be loaded.
+- **r** keeps the last patch visible while reloading GitHub. Checks and discussion load separately from the diff. **gs** shows the base and head, CI and review summary and any unavailable data. The viewer uses GitHub patches, never checks out a PR and leaves local edits out of the diff. Missing or incomplete patches stay unavailable. Skipped or neutral checks alone do not count as a CI pass. PRs above 3,000 files or the 12 MiB response budget can’t be loaded.
 
 Stargate queries the GitHub API only after you choose GitHub. It uses `GH_TOKEN`, `GITHUB_TOKEN` or your existing GitHub CLI login, in that order. Public repos work without signing in. Thread resolution requires an authenticated query and may be unavailable. The plugin stores private notes per worktree, repository and PR. Before sending from the PR, Stargate checks the revision and reloads quoted discussion. Changed or removed quotes block delivery. Use `x` to keep an outdated note as a draft, then refresh and select the updated discussion. If the branch or commit differs from your checkout, or the PR comes from a fork, it asks the agent for analysis only. This is a prompt instruction. Your agent retains its configured permissions.
 
@@ -66,7 +66,7 @@ Analysis-only requests leave the local checkpoint alone. The same snapshot limit
 
 1. In the tree, press `c` to comment on a file. In the patch, use `j/k` or click a line, then press `c`. For a range, press `V`, move, then press `c`. Removed lines use the old numbers. Added and context lines use the new numbers. Select each side and hunk separately.
 2. Check the path and excerpt. Enter inserts a newline. **Ctrl+Enter** or **F2** saves the comment locally. `Esc` keeps unfinished text as a draft. `F1` opens help. A dot marks a file with notes.
-3. Press `m` to mark a file viewed and advance to the next unseen file. Press it again on a viewed file to unmark it. Use `s` to skip with a reason. Changed content clears the matching mark on refresh. A commit with identical contents preserves it.
+3. Press `m` to mark a file viewed and advance to the next unseen file. Press it again on a viewed file to unmark it. Use `s` to skip with a reason. Changed content clears the matching mark on refresh. After a push, GitHub marks carry over when the path, file ID and patch still match. Recheck pending notes against the new revision.
 4. **R** or `:review` opens the summary at any time. Marking the last file opens it too. Enter visits a note. `e` edits it, `x` excludes a pending note as a draft, and `z` resolves or reopens a note. If a location needs rechecking, exclude the old note and add a new one on the current code.
 5. **P** previews the exact outgoing message. From the summary only, **Ctrl+Enter** or **:submit** sends pending comments in one request. While Stargate prepares a checkpoint, `Esc` or `Ctrl+C` cancels and keeps your notes. Once the status says Sending, wait for confirmation. Partial reviews are fine. Check the target first. Home creates a new session on explicit send. A chat uses its current idle session. The selected excerpts and comments go to the configured agent and potentially its model provider. Stargate never posts review comments to GitHub.
 
@@ -172,7 +172,7 @@ In the OpenCode CLI config (on Linux, usually `~/.config/opencode/cli.json`), ad
 }
 ```
 
-Restart the TUI after changing the configuration. Use `"options": { "embeddedVim": false }` beside `package` to prefer the same-terminal external editor. The global commands are `stargate.explore` and `stargate.review`. Running a new shell or service on a remote machine is outside this preview.
+Restart the TUI after changing the configuration. Use `"options": { "embeddedVim": false }` beside `package` to prefer the same-terminal external editor. The global commands are `stargate.explore`, `stargate.review` and `stargate.github`. Running a new shell or service on a remote machine is outside this preview.
 
 ## Preview boundaries
 
@@ -184,4 +184,4 @@ Restart the TUI after changing the configuration. Use `"options": { "embeddedVim
 - Run `npm run bench:feedback` for a short offline benchmark of line mapping, viewed marks, message preparation, final reports, thread matching, GitHub patch preparation, local PR verification and a verified Git snapshot. It uses deterministic fixtures, warm-up runs and median time limits. It never contacts an agent.
 - Contributors can run `npm run verify` with the development checkout, Git, ripgrep, Python 3, Vim and OpenCode on `PATH`. See `CONTRIBUTING.md` in the source for individual test commands.
 
-[Design and screens](https://github.com/ingolfured/opencode-stargate/tree/main/design) · [Keyboard design](https://github.com/ingolfured/opencode-stargate/blob/main/design/interaction.md) · [MIT licence](LICENSE)
+[Design and screens](https://github.com/ingolfured/opencode-stargate/tree/master/design) · [Keyboard design](https://github.com/ingolfured/opencode-stargate/blob/master/design/interaction.md) · [MIT licence](LICENSE)

@@ -39,6 +39,10 @@ test("CI considers both checks and statuses, never treating partial results as p
     })),
   })
   assert.equal(checkState(runs(), empty), "none")
+  assert.equal(checkState(runs("neutral"), empty), "none")
+  assert.equal(checkState(runs("skipped"), empty), "none")
+  assert.equal(checkState(runs("skipped", "neutral"), empty), "none")
+  assert.equal(checkState(runs("neutral"), { total_count: 1, state: "success" }), "passed")
   assert.equal(checkState(runs("neutral", "success"), empty), "passed")
   assert.equal(checkState(runs(), { ...pending, state: "success" }), "passed")
   assert.equal(checkState(runs("success"), pending), "pending")
@@ -117,4 +121,41 @@ test("PR identities, marks and agent instructions respect the checkout and revis
   assert.doesNotMatch(text, /\n#1 addressed/)
   for (const repo of [changed, { ...s, branch: "elsewhere" }, { ...s, pull: { ...pull, sameRepo: false } }])
     assert.match(requestText(b, repo, "batch"), /Analysis only[\s\S]*TEST NONE \| analysis only/)
+})
+
+test("incomplete GitHub patches cannot be mistaken for a complete preview", async () => {
+  const s = { scope: "github", root: "/no/checkout" }
+  const [row] = pullFiles([
+    {
+      filename: "example.ts",
+      sha: "8".repeat(40),
+      additions: 10,
+      deletions: 1,
+      status: "modified",
+      patch: "@@ -1 +1 @@\n-old\n+new",
+    },
+  ])
+  const result = await detail(s, row, false, new AbortController().signal)
+  assert.match(result.message, /partial|unavailable/i)
+})
+
+test("viewed marks need a GitHub file ID and the same patch to survive a new commit", async () => {
+  const pull = { slug: "acme/relay", number: 42, head: "a".repeat(40), base: "b".repeat(40) }
+  const s = { pull, scope: "github" }
+  const pushed = { ...s, pull: { ...pull, head: "c".repeat(40) } }
+  const signal = new AbortController().signal
+  const f = {
+    filename: "config.ts",
+    sha: "e".repeat(40),
+    status: "modified",
+    additions: 1,
+    deletions: 1,
+    patch: "@@ -1 +1 @@\n-old\n+new",
+  }
+  const stamp = (state, overrides = {}) => identity(state, pullFiles([{ ...f, ...overrides }])[0], signal)
+  assert.equal(await stamp(s), await stamp(pushed))
+  assert.notEqual(await stamp(s), await stamp(pushed, { patch: "@@ -1 +1 @@\n-earlier\n+new" }))
+  for (const overrides of [{ sha: undefined }, { sha: "invalid" }, { patch: undefined }]) {
+    assert.notEqual(await stamp(s, overrides), await stamp(pushed, overrides))
+  }
 })

@@ -400,3 +400,14 @@ test("revalidate only quoted sources and detect edits, deletion or moved lines a
     ["description", "comment1", "review", "other"],
   )
 })
+
+test("a PR head branch or repository change invalidates the handoff even at the same SHA", async (t) => {
+  const { repo, data } = await setup(t)
+  const { pull } = await github(repo, 42, signal)
+  const head = data["pulls/42"].head
+  head.ref = "replacement"
+  await assert.rejects(verifyPull(pull, signal), /PR changed/)
+  head.ref = pull.branch
+  head.repo = null
+  await assert.rejects(verifyPull(pull, signal), /PR changed/)
+})

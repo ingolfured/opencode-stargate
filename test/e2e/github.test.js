@@ -259,3 +259,30 @@ test("an analysis reply on a local fix must be visible before resolving the thre
   assert.match(ui.screen(), /0\/1 resolved/)
   await ui.press("z", /1\/1 resolved/)
 })
+
+test("an unrelated PR push keeps verified marks but invalidates pending comments", async (t) => {
+  const box = await fixture(t, { receiver: true, startHome: true })
+  const data = await setupPR(box)
+  const file = data["pulls/42/files"][0]
+  file.sha = "4".repeat(40)
+  const publish = async () => writeFile(join(box.home, "github.json"), JSON.stringify(data))
+  await publish()
+  const ui = await terminal(t, box, 112, 26)
+  await ui.press(altG, /timeout = 750/)
+  await ui.press("c", /Save locally/)
+  await ui.press("Verify this timeout." + f2, /1 pending/)
+  await ui.press("m", /1\/2 viewed/)
+  data["pulls/42"].head.sha = "5".repeat(40)
+  data["pulls/42"].title = "Unrelated push"
+  await publish()
+  await ui.press("r", (s) => s.includes("Unrelated push") && s.includes("1/2 viewed"))
+  await ui.press("R", /Analysis only/)
+  await ui.press(":submit\r", /recheck/i)
+  await assert.rejects(box.read("outbox"), { code: "ENOENT" })
+  await ui.press(esc, (s) => !s.includes("Review summary"))
+  file.sha = "6".repeat(40)
+  data["pulls/42"].head.sha = "7".repeat(40)
+  data["pulls/42"].title = "File changed outside the hunk"
+  await publish()
+  await ui.press("r", (s) => s.includes("File changed outside") && s.includes("0/2 viewed"))
+})

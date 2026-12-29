@@ -23,6 +23,7 @@ import {
   reviewID,
   sourceID,
   markID,
+  markSource,
   type Book,
   type Snapshot,
 } from "./review-feedback.js"
@@ -137,8 +138,12 @@ export async function writeBook(dir: string, book: Book, mutate: (b: Book) => vo
 const live = (s: Comparison) => s.scope === "branch" || s.scope === "working" || s.scope === "since"
 export async function identity(s: Comparison, f: Change, signal: AbortSignal) {
   signal.throwIfAborted()
-  if (s.scope === "github")
-    return digest(JSON.stringify([f.previous, f.file, f.patch, f.status, f.additions, f.deletions]))
+  if (s.scope === "github") {
+    // A patch alone misses edits outside its context. Without both a blob
+    // and a patch, limit even explicit skips to the current PR revision.
+    const blob = f.patch && f.newID ? f.newID : sourceID(s)
+    return digest(JSON.stringify([blob, f.previous, f.file, f.patch, f.status, f.additions, f.deletions]))
+  }
   if (protectedFile(f))
     return digest(JSON.stringify([f.oldID, f.newID, f.additions, f.deletions, f.before, f.after]))
   let after = f.newID
@@ -158,7 +163,8 @@ export async function stampsFor(s: Comparison, b: Book, signal: AbortSignal) {
   const stamps = new Map<string, string>()
   const source = sourceID(s)
   const noted = new Set(b.notes.filter((n) => n.source === source).map((n) => n.file))
-  const relevant = s.files.filter((f) => b.marks[markID(source, f.file)] || noted.has(f.file))
+  const marks = markSource(s)
+  const relevant = s.files.filter((f) => b.marks[markID(marks, f.file)] || noted.has(f.file))
   let i = 0
   const worker = async () => {
     while (i < relevant.length) {

@@ -46,6 +46,7 @@ type Details = Summary & {
   base: { sha: string; ref: string }
 }
 type File = {
+  sha?: string
   filename: string
   previous_filename?: string
   additions: number
@@ -228,7 +229,9 @@ export async function verifyPull(p: Pull, signal: AbortSignal, quotes: Discussio
   const fresh = new Map<string, Comment[]>()
   await Promise.all([...kinds].map(async (k) => fresh.set(k, await list<Comment>(k))))
   const { value } = await read<Details>(path)
-  if (!sameRevision(p, value)) throw Error("GitHub PR changed · refresh and check your notes")
+  const sameRepo = value.head.repo?.full_name.toLowerCase() === p.slug.toLowerCase()
+  if (!sameRevision(p, value) || p.branch !== label(value.head.ref) || p.sameRepo !== sameRepo)
+    throw Error("GitHub PR changed · refresh and check your notes")
   return new Set(
     quotes
       .filter((q) => {
@@ -263,7 +266,9 @@ export function checkState(runs: Result | undefined, status?: { total_count: num
   if (set.some((c) => c.status !== "completed") || (status.total_count && status.state === "pending"))
     return "pending"
   if (set.some((c) => !["success", "skipped", "neutral"].includes(c.conclusion ?? ""))) return "unknown"
-  return set.length || status.total_count ? "passed" : "none"
+  return set.some((c) => c.conclusion === "success") || (status.total_count > 0 && status.state === "success")
+    ? "passed"
+    : "none"
 }
 
 export function pullFiles(list: File[]): Change[] {
@@ -276,6 +281,7 @@ export function pullFiles(list: File[]): Change[] {
       f.patch && !sensitive(f.filename) && !sensitive(f.previous_filename ?? "") ? f.patch : undefined
     return {
       file: f.filename,
+      newID: f.sha && /^[a-f0-9]{40}$/.test(f.sha) ? f.sha : undefined,
       previous: f.previous_filename,
       status: ({ added: "A", removed: "D", renamed: "R" } as Record<string, string>)[f.status] ?? "M",
       additions: f.additions,

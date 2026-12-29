@@ -29,6 +29,7 @@ import {
   reviewID,
   saveNote,
   sourceID,
+  markSource,
   sourceLines,
   toggleMark,
   type Book,
@@ -271,7 +272,7 @@ export function reviewNotes(p: Input) {
       record(f.file, stamp)
       let added = false
       await save((b) => {
-        added = toggleMark(b, sourceID(s), f.file, stamp)
+        added = toggleMark(b, markSource(s), f.file, stamp)
       })
       if (added) next(s, f.file)
     })
@@ -378,7 +379,7 @@ export function reviewNotes(p: Input) {
       if (skip) {
         if (!body.trim()) throw Error("Give a reason for skipping")
         await save((b) => {
-          toggleMark(b, n.source, n.file, n.stamp, body.trim().slice(0, 200))
+          toggleMark(b, markSource(s), n.file, n.stamp, body.trim().slice(0, 200))
         })
         close()
         next(s, n.file)
