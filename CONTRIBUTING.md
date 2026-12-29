@@ -25,6 +25,8 @@ Node runs the shared code with Solid's browser condition so signals and effects 
 
 The terminal harness installs the archive offline outside the repository. A test plugin opens a new, local session. Each fixture gets a temporary home, configuration, data directories and sample files. The terminal driver uses a real pseudoterminal, and the test reads the rendered screen with xterm. Assertions wait for visible state. The clipboard is a private test file. The delivery test injects a local receiver that rejects the first attempt and accepts the retry. It checks the session ID and exact message text without contacting a model.
 
+The Review tests also run a scripted model on loopback inside a disposable configuration. A real OpenCode tool step and an unfinished final answer exercise the waiting screen across two Git commits. The test releases the last token explicitly, then checks that only the final answer appears. Other cases use a controlled receiver to simulate interruptions and retries. No API key or paid model is needed.
+
 The terminal suite needs permission to start OpenCode's private loopback server. If a test fails, look at the last rendered screen, then reproduce with `npm run test:e2e`. Avoid saving personal files, chat transcripts, access tokens or home-directory paths in fixtures.
 
 The large-folder test creates and removes 100,000 empty files under the system temporary directory. It checks result completeness and order, then reports elapsed times, event loop delay and peak process memory. These figures measure the file and search modules. Terminal render latency requires a separate interactive check.

@@ -1,3 +1,4 @@
+import { finishRun, type Wait } from "./review-turn.js"
 import { reviewNotes } from "./review-notes.js"
 import { sourceLines, type Note, type SourceLine } from "./review-feedback.js"
 import { checkpoint, directory } from "./review-store.js"
@@ -51,10 +52,13 @@ const sources = Object.keys(scopes) as Scope[]
 const help = [
   "Enter / Tab     Focus the patch or return to files",
   "j k / ↑ ↓       Move through files or lines",
-  "c               Comment on file, line or selected range",
+  "c               Reply to visible thread, otherwise comment",
+  "C               New comment on file or line",
+  "z               Resolve after checking the fix",
+  ", .             Previous or next thread in this file",
   "V               Select lines · c to comment · Esc cancel",
   "m               Toggle viewed and advance",
-  "R / :review     Review notes and send to agent",
+  "R / :review     Summary · t full thread · z resolve/reopen",
   "s               Skip a file with a reason",
   "Ctrl+Enter      Save comment or send from summary",
   "F2 / :submit    Save locally / send from summary",
@@ -122,6 +126,10 @@ export function Review({
   const [fetchNote, setFetchNote] = createSignal("")
   const [error, setError] = createSignal("")
   const [loading, setLoading] = createSignal(true)
+  const [waiting, wait] = createSignal<Wait | "checking" | "unavailable">()
+  const session = panel.sessionID
+  let watching: string | undefined
+  let retryTimer: ReturnType<typeof setTimeout>
   const [reading, focus] = createSignal(false)
   const [full, showFull] = createSignal(false)
   const [preview, show] = createSignal<Preview>()
@@ -139,7 +147,7 @@ export function Review({
   const narrow = () => panel.width < 68
   const left = () => (narrow() ? panel.width : clamp(Math.floor(panel.width * 0.29), 23, 44))
   const paneWidth = () => (narrow() ? panel.width : panel.width - left() - 1)
-  const rows = () => Math.max(1, height() - 4)
+  const rows = () => Math.max(1, height() - 4 - (state() && feedback.warningText() ? 1 : 0))
   const files = createMemo(() => state()?.files ?? [])
   const totals = createMemo(() => files().reduce((n, f) => [n[0] + f.additions, n[1] + f.deletions], [0, 0]))
   const tree = createMemo(() => reviewRows(files(), collapsed()))
@@ -194,6 +202,16 @@ export function Review({
   }
   let visiting: Note | undefined
   function visit(n: Note) {
+    if (n.sent) {
+      const file = files().find((f) => f.file === n.file || f.previous === n.file)
+      if (file) {
+        pick(file.file)
+        focus(true)
+        revealThread()
+        return
+      }
+      if (n.scope === "since") return notice("No further edits here · R for the original discussion")
+    }
     visiting = n
     showFull(!!n.full)
     focus(!!n.anchor)
@@ -222,6 +240,13 @@ export function Review({
     notice,
     reload: schedule,
   })
+  // A submitted working-copy line is on the old side of this round's
+  // checkpoint diff. Do not guess if it moved or was already a deletion.
+  function revealThread() {
+    if (full() || state()?.scope !== "since") return
+    const index = feedback.originalRow()
+    if (index >= 0) moveLine(index)
+  }
   const locked = () => !!(feedback.open() || feedback.busy())
   const blocks = new Map<number, DiffRenderable | LineNumberRenderable>()
   function sides(hunk: number) {
@@ -272,12 +297,14 @@ export function Review({
     const targets = new Map<number, "note" | "current" | "selection">()
     for (const note of icons) {
       const loc = note.anchor
-      if (!loc) continue
+      if (!loc || (note.sent && state()?.scope === "since")) continue
       const i = lines().findIndex(
         (l) => l.side === loc.side && l.line === loc.first && l.text === loc.excerpt[0],
       )
       if (i >= 0) targets.set(i, "note")
     }
+    const original = state()?.scope === "since" && !full() ? feedback.originalRow() : -1
+    if (original >= 0) targets.set(original, "note")
     if (reading()) {
       for (let i = Math.min(a, b); i <= Math.max(a, b) && i < Math.min(a, b) + 100; i++)
         targets.set(i, "selection")
@@ -299,7 +326,7 @@ export function Review({
       restoreColors.push(() => {
         if (!side.isDestroyed) side.setLineColor(ix, prev)
       })
-      if (reveal && kind === "current" && scroll && !scroll.isDestroyed) {
+      if ((reveal ? kind === "current" : i === original) && scroll && !scroll.isDestroyed) {
         const visualRow = sourceRows(side)?.indexOf(ix) ?? ix
         const pos = side.y - scroll.y + (visualRow < 0 ? ix : visualRow)
         if (pos < 0) scroll.scrollBy(pos)
@@ -314,6 +341,7 @@ export function Review({
     view()
     paneWidth()
     feedback.notes()
+    feedback.thread()
     if (selected) jump(selected.hunk)
     let ended = false
     const draw = () => {
@@ -354,8 +382,20 @@ export function Review({
     setFetchNote(done.some((n) => n.includes("failed")) ? "Fetch failed · cached" : "Fetched")
     if (done.includes("Fetched")) void refresh()
   }
-  async function refresh(fetch?: "open" | "force", preferred?: string) {
+  function pause(reason: Wait | "unavailable" | "checking") {
+    wait(reason)
+    setState(undefined)
+    openMenu(undefined)
+    focus(false)
+    clearTimeout(retryTimer)
+    // Idle events normally wake us instantly. Also recover after reconnects
+    // and when a different OpenCode window owns the original prompt.
+    if (reason !== "checking")
+      retryTimer = setTimeout(() => void refresh(), reason === "running" || reason === "queued" ? 2000 : 5000)
+  }
+  async function refresh(fetch?: "open" | "force", preferred?: string, acknowledge = false) {
     if (feedback.defer()) return
+    clearTimeout(retryTimer)
     remember()
     loadJob?.abort()
     const { signal } = (loadJob = new AbortController())
@@ -363,10 +403,25 @@ export function Review({
     setError("")
     let mode = scope()
     try {
+      if (session && ctx.data.session.status(session) === "running") return pause("running")
       const info = await repository(base, signal)
       if (signal.aborted) return
-      const saved = await feedback.restore(info)
+      let saved = await feedback.restore(info)
       if (signal.aborted || feedback.defer()) return
+      watching = saved.run && !saved.run.outcome ? saved.run.target : undefined
+      if (watching) {
+        if (!waiting()) pause("checking")
+        const result = await finishRun(ctx, directory(info), saved, signal, acknowledge)
+        if (signal.aborted) return
+        if (typeof result === "string") return pause(result)
+        saved = result
+        watching = undefined
+      }
+      if (session && ctx.data.session.status(session) === "running") return pause("running")
+      if (waiting()) {
+        wait(undefined)
+        setRepo(undefined)
+      }
       const old = repo()
       if (!old || old.root !== info.root || old.branch !== info.branch) {
         mode = saved.snapshot ? "since" : "branch"
@@ -401,6 +456,8 @@ export function Review({
       })
     } catch (e) {
       if (!signal.aborted) {
+        if (watching && waiting()) pause("unavailable")
+        else wait(undefined)
         setState(undefined)
         setError(problem(e))
         focus(false)
@@ -414,7 +471,6 @@ export function Review({
     refreshTimer = setTimeout(() => void refresh(), 200)
   }
   onMount(() => void refresh("open"))
-  const session = panel.sessionID
   const startDir = session ? ctx.data.session.get(session)?.location.directory : undefined
   createEffect((previous) => {
     if (!session) return
@@ -424,9 +480,24 @@ export function Review({
     }
     const status = ctx.data.session.status(session)
     if (previous === "running" && status === "idle") schedule()
+    if (previous === "idle" && status === "running") untrack(() => void refresh())
     return status
   })
-  onCleanup(ctx.data.on("filesystem.changed", schedule))
+  for (const event of [
+    "session.execution.succeeded",
+    "session.execution.failed",
+    "session.execution.interrupted",
+  ] as const)
+    onCleanup(
+      ctx.data.on(event, (e) => {
+        if (watching && e.data.sessionID === watching) schedule()
+      }),
+    )
+  onCleanup(
+    ctx.data.on("filesystem.changed", () => {
+      if (!waiting()) schedule()
+    }),
+  )
   onCleanup(() => {
     stopped = true
     remember()
@@ -438,6 +509,7 @@ export function Review({
     loadJob?.abort()
     fetchJob?.abort()
     clearTimeout(refreshTimer)
+    clearTimeout(retryTimer)
     clearTimeout(timer)
     clearTimeout(keyTimer)
     syntax().destroy()
@@ -488,6 +560,7 @@ export function Review({
             else notice("Needs recheck · anchor has changed")
           }
         } else if (keep) goLine(at)
+        else revealThread()
         if (keep && old)
           ctx.renderer.once("frame", () => {
             if (!c.signal.aborted && scroll && !scroll.isDestroyed) scroll.scrollTo(old)
@@ -694,6 +767,14 @@ export function Review({
     e.preventDefault()
     e.stopPropagation()
     const key = keyName(e)
+    if (waiting()) {
+      if (e.repeated) return
+      if (key === "escape" || ((e.meta || e.option) && e.name === "r")) return panel.close()
+      if ((e.meta || e.option) && e.name === "e") return switchView()
+      if (key === "r") void refresh()
+      if (key === "f2" && waiting() === "missing") void refresh(undefined, undefined, true)
+      return
+    }
     if (locked()) return feedback.key(e)
     if (menu()) return modalKey(e, key)
     if (visual() !== undefined) {
@@ -748,7 +829,15 @@ export function Review({
     if (key === "R") return feedback.summary()
     if (key === "m") return feedback.mark()
     if (key === "s") return feedback.comment(true)
-    if (key === "c") return feedback.comment()
+    if (key === "c" && feedback.thread() && visual() === undefined && (!narrow() || reading()))
+      return feedback.reply()
+    if (key === "c" || key === "C") return feedback.comment()
+    if (key === "z" && feedback.thread() && (!narrow() || reading())) return feedback.resolve()
+    if (key === "," || key === ".") {
+      feedback.cycle(key === "," ? -1 : 1)
+      revealThread()
+      return
+    }
     if (key === "V" && line()) {
       focus(true)
       selectFrom(cursor())
@@ -797,6 +886,7 @@ export function Review({
     if (!panel.focused) return
     e.preventDefault()
     e.stopPropagation()
+    if (waiting()) return
     if (locked()) return feedback.paste(new TextDecoder().decode(e.bytes))
     if (["files", "base", "command"].includes(menu() ?? "")) {
       type((q) => (q + label(new TextDecoder().decode(e.bytes))).slice(0, 256))
@@ -832,6 +922,8 @@ export function Review({
     if (menu() === "help" || menu() === "summary") return "↑↓ Scroll"
     if (menu()) return menu() === "command" ? "Enter Run" : "↑↓ Move  Enter Choose"
     if (visual() !== undefined) return "j/k Select  c Comment  Esc Cancel"
+    if (feedback.thread() && (!narrow() || reading()))
+      return "z Resolve  c Reply  C New  , . Thread  R Review"
     if (narrow()) return reading() ? "Tab Files  n/p File  f Toggle" : "Enter Read  d Source  B Base"
     if (reading())
       return full()
@@ -914,7 +1006,7 @@ export function Review({
       </scrollbox>
     )
   }
-  return (
+  const Workspace = () => (
     <box
       flexDirection="column"
       flexGrow={1}
@@ -953,6 +1045,13 @@ export function Review({
           <text fg={muted()}>{loading() ? "Comparing…" : fetchNote()}</text>
         </Show>
       </box>
+      <Show when={feedback.warningText() && state()}>
+        <box height={1} backgroundColor={surface()} paddingX={1}>
+          <text truncate fg={theme().text.feedback.warning.base}>
+            {feedback.warningText()}
+          </text>
+        </box>
+      </Show>
       <box flexDirection="row" flexGrow={1} minHeight={0}>
         <Show when={!narrow() || !reading()}>
           <box
@@ -1000,7 +1099,14 @@ export function Review({
                     </box>
                     <Show when={feedback.notes().get(r().path)?.length}>
                       <text
-                        fg={theme().syntax.number}
+                        fg={
+                          feedback
+                            .notes()
+                            .get(r().path)
+                            ?.some((n) => n.status === "addressed")
+                            ? theme().text.feedback.warning.base
+                            : theme().syntax.number
+                        }
                         onMouseDown={(e) => {
                           e.stopPropagation()
                           if (!locked()) feedback.summary()
@@ -1059,6 +1165,7 @@ export function Review({
                 <text fg={red()}>{"−" + change()!.deletions}</text>
               </Show>
             </box>
+            <feedback.Thread />
             <box flexGrow={1} minHeight={0} overflow="hidden">
               <Show
                 when={preview()?.text ? preview() : undefined}
@@ -1207,5 +1314,42 @@ export function Review({
         </box>
       </Show>
     </box>
+  )
+  return (
+    <Show
+      when={!waiting()}
+      fallback={
+        <box flexGrow={1} justifyContent="center" alignItems="center" gap={1} paddingX={2}>
+          <text fg={accent()}>
+            <b>✧ STARGATE Review</b>
+          </text>
+          <box backgroundColor={surface()} paddingX={2} paddingY={1} maxWidth="100%" gap={1}>
+            <text fg={theme().text.feedback.warning.base}>
+              <b>
+                {waiting() === "missing"
+                  ? "No completion record found"
+                  : waiting() === "unavailable"
+                    ? "Could not check the original session"
+                    : waiting() === "checking"
+                      ? "Checking the last review…"
+                      : waiting() === "queued"
+                        ? "Review queued"
+                        : "Agent working"}
+              </b>
+            </text>
+            <text fg={theme().text.base}>
+              {waiting() === "missing"
+                ? "Check the original chat. F2 confirms the prompt stopped. Comments stay unverified."
+                : waiting() === "unavailable"
+                  ? "Review is paused. Stargate will retry automatically."
+                  : "Review will open here when the prompt finishes."}
+            </text>
+            <text fg={muted()}>Esc Back · Alt+E Explorer · r Recheck</text>
+          </box>
+        </box>
+      }
+    >
+      <Workspace />
+    </Show>
   )
 }

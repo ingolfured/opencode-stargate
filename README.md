@@ -51,9 +51,25 @@ Review limits comparisons to 10,000 changed paths. Very long lines and patches o
 4. **R** or `:review` opens the summary at any time. Marking the last file opens it too. Enter visits a note. `e` edits it, `x` excludes a pending note as a draft, and `z` resolves or reopens a note. If a location needs rechecking, exclude the old note and add a new one on the current code.
 5. **P** previews the exact outgoing message. From the summary only, **Ctrl+Enter** or **:submit** sends pending comments in one request. Partial reviews are fine. Check the target first. Home creates a new session on explicit send. A chat uses its current idle session. The selected excerpts and comments go to the configured agent and potentially its model provider. Stargate never posts review comments to GitHub.
 
-After acceptance, **Since last review** compares the submitted version with the current files, even after several agent commits. Use `d` for **All** to see the whole feature and its own viewed marks. If delivery is uncertain, check the original chat and use `P` to match the message. In the summary, type `:accepted` to record confirmed delivery or `:unsent` only after verifying it never arrived. Neither action sends a message.
+### Verify a fix
 
-Review data lives under `$XDG_STATE_HOME/opencode-stargate/reviews` (normally `~/.local/state/opencode-stargate/reviews`), separate for each worktree and branch. It includes local notes, excerpts, marks and a private Git tree for the last accepted review. Uncommitted content is limited to 16 MiB and 512 changed paths. Sensitive filenames, binary changes, links and submodules can prevent an exact snapshot. Stargate warns before offering to send without one. Filename checks cannot identify every secret. Inspect feedback before sending.
+Press **Alt+R** after sending. If the prompt is queued or running, Review waits and opens automatically when OpenCode finishes. `Esc` returns to chat and `Alt+E` still opens Explorer. You can leave and come back. Commits, tool calls, retries and streamed messages do not unlock the diff.
+
+**Since last review** compares the submitted version with the current files, even after several agent commits. Use `d` for **All** to see the whole feature and its own viewed marks. If delivery is uncertain, check the original chat and use `P` to match the message. In the summary, type `:accepted` to record confirmed delivery or `:unsent` only after verifying it never arrived. Neither action sends a message.
+
+The original comment and the agent's reported result appear above the diff. **Yellow** means the agent explicitly reported a fix in its final answer. **Green** means you resolved the thread. An open question, an unrecognized reply or a missing report stays unverified. Marking a file viewed is independent.
+
+| Key                 | Action                                                                              |
+| ------------------- | ----------------------------------------------------------------------------------- |
+| `,` / `.`           | Previous or next open thread in this file                                           |
+| `z`                 | Resolve the displayed thread. In the summary, resolve or reopen the selected thread |
+| `c`                 | Reply to the displayed thread. Without one, start a comment                         |
+| `C` or `V` then `c` | Start a separate comment                                                            |
+| `R` then `t`        | Read the selected discussion, including previous attempts and full reviewer text    |
+
+Follow-ups get their own numbers and refer to the earlier comment. Only pending comments go into the next request. Use the summary for comments on unchanged files. After an interrupted or failed prompt, check the warning and any partial edits. No comment is automatically resolved. If a completion record is missing, check the original chat first. Press `F2` on that screen only if you know the prompt stopped. A queued or active prompt cannot be cleared this way.
+
+Review data lives under `$XDG_STATE_HOME/opencode-stargate/reviews` (normally `~/.local/state/opencode-stargate/reviews`), separate for each worktree and branch. It includes local notes, excerpts, short agent reports, the target session and message IDs, marks and a private Git tree for the last accepted review. Uncommitted content is limited to 16 MiB and 512 changed paths. Sensitive filenames, binary changes, links and submodules can prevent an exact snapshot. Stargate warns before offering to send without one. Filename checks cannot identify every secret. Inspect feedback before sending.
 
 ### Read Markdown or edit a file
 
@@ -143,7 +159,7 @@ Restart the TUI after changing the configuration. Use `"options": { "embeddedVim
 - Install `rg` for file and content search. It starts when you type and respects ignore rules. Filename search scans up to 200,000 paths and reads up to 32 KiB for a text preview. A complete listing may be reused for up to 30 seconds within the same panel. Press `r` to invalidate it if a change was missed. Content search uses literal smart case, skips files over 4 MiB, and shows up to 500 matching lines. Tree filtering searches visible rows. Regex controls remain planned.
 - Opening Explorer or Review refreshes local Git status and reuses a successful fetch for up to 30 seconds per worktree and remote. Press `r` to bypass the cache and fetch immediately. Concurrent requests share the current fetch. This can contact configured remotes and update remote-tracking refs. It does not push or check out changes. Root changes affect browsing only.
 - Vim and the platform clipboard tools are optional. Linux uses `wl-copy` and `wl-paste` on Wayland or `xclip` on X11. If direct copy fails, the terminal may accept OSC 52. Verify the pasted result.
-- Run `npm run bench:feedback` for a short offline benchmark of line mapping, viewed marks, message preparation and a verified Git snapshot. It uses deterministic fixtures, warm-up runs and median time limits. It never contacts an agent.
+- Run `npm run bench:feedback` for a short offline benchmark of line mapping, viewed marks, message preparation, final reports, thread matching and a verified Git snapshot. It uses deterministic fixtures, warm-up runs and median time limits. It never contacts an agent.
 - Contributors can run `npm run verify` with the development checkout, Git, ripgrep, Python 3, Vim and OpenCode on `PATH`. See `CONTRIBUTING.md` in the source for individual test commands.
 
 [Design and screens](https://github.com/ingolfured/opencode-stargate/tree/main/design) · [Keyboard design](https://github.com/ingolfured/opencode-stargate/blob/main/design/interaction.md) · [MIT licence](LICENSE)

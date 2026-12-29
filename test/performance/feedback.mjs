@@ -9,6 +9,7 @@ import {
   anchor,
   emptyBook,
   newNote,
+  noteFiles,
   requestText,
   reviewID,
   sourceID,
@@ -17,6 +18,7 @@ import {
   progress,
   toggleMark,
 } from "../../dist/review-feedback.js"
+import { reports } from "../../dist/review-turn.js"
 import { compare, repository } from "../../dist/review.js"
 import { checkpoint, discard, snapshot } from "../../dist/review-store.js"
 import { feature } from "../support/review.js"
@@ -86,7 +88,28 @@ bench(
 bench(
   "Prepare 25 comments",
   () => requestText(b, state, "test"),
-  (text) => assert.equal(text.split("\n\n").length, 27),
+  (text) => assert.equal(text.split("\n\n").length, 28),
+  5,
+)
+const message = b.notes.map((_, i) => "#" + (i + 1) + " addressed - Fix verified by tests").join("\n")
+bench(
+  "Parse 25 agent reports",
+  () => reports(message),
+  (result) => {
+    assert.equal(result.size, 25)
+    assert.equal(result.get(25).addressed, true)
+  },
+  5,
+)
+const sent = { ...b, notes: b.notes.map((n) => ({ ...n, sent: "round1", status: "addressed" })) }
+const followup = { ...state, scope: "since" }
+bench(
+  "Match threads to 1,000 files",
+  () => noteFiles(followup, sent),
+  (result) => {
+    assert.equal(result.size, 25)
+    assert.equal(result.get(files[0].file)[0].id, b.notes[0].id)
+  },
   5,
 )
 const dir = await realpath(await mkdtemp(join(tmpdir(), "stargate-bench-")))

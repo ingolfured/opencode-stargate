@@ -98,11 +98,17 @@ Patch navigation, source and layout actions also work when previewing a patch in
 | `d` / `:scope` | Choose All, Committed, Uncommitted, Last turn, Since last review or Base |
 | `v` in a patch | Toggle split and unified. `:layout auto` restores width-based selection |
 | `m` | Toggle viewed. After marking, advance to the next unviewed file. On unmarking, stay |
-| `c` | Comment on a file from the tree, a line from the reader, or a range from Visual mode |
+| `c` | Reply to the visible thread. Without one, comment on a file or a line |
+| `C` or `V` then `c` | Start an independent comment on a file, line or selected range |
+| `,` / `.` | Switch between open threads in the current file |
+| `z` | Resolve the displayed thread after inspecting the result. In the summary, resolve or reopen |
+| `t` in summary | Read the full selected discussion. Scroll with `j/k`, return with `Esc` |
 | `Ctrl+Enter` in comment editor | Save locally and return. Fallback is the focused Save button |
 | `gs` / `B` | Git summary or base picker. The summary also opens by clicking the header |
-| `:review` inside Stargate | Open review summary. Clicking the progress counter does the same, even mid-review |
+| `R` or `:review` inside Stargate | Open review summary. Clicking the progress counter does the same, even mid-review |
 | `Ctrl+Enter` in summary | Send eligible feedback to the named session. Fallback is `:submit` from the summary or a dedicated Send button |
+
+After a submission, opening Review while the recipient is working shows the waiting screen. Leave with `Esc` or `Alt+R`, switch to Explorer with `Alt+E`, or recheck the prompt with `r`. Review opens automatically if you stay. No diff actions are active on this screen.
 
 **Key precedence.** Vim owns its keystrokes in edit mode. In Stargate the topmost dialog or input takes precedence, followed by Visual mode and then the focused pane. A pending count or sequence cancels on focus change. Dispatch at most one action per keystroke. In a patch outside active text search, the native `d`, `n/p` and `v` meanings win. Stargate is already fullscreen, so `f` is available for file versus patch. The native `/diff` command keeps all its original bindings.
 

@@ -12,6 +12,11 @@ import {
   location,
   newNote,
   nextPending,
+  numbers,
+  originalRow,
+  noteFiles,
+  threads,
+  resolveNote,
   pending,
   progress,
   protectedFile,
@@ -44,7 +49,7 @@ type Input = Props & {
   notice: (s: string) => void
   reload: () => void
 }
-type Overlay = "note" | "review" | "request" | "help" | "skip"
+type Overlay = "thread" | "note" | "review" | "request" | "help" | "skip"
 const msg = (error: unknown) =>
   error instanceof Error && !error.message.startsWith("Command failed")
     ? label(error.message)
@@ -79,7 +84,7 @@ export function reviewNotes(p: Input) {
     fromSummary = false
   let restoreDraft = "",
     pendingRefresh = false
-  const rows = () => Math.max(1, Math.min(10, p.height() - 13))
+  const rows = () => Math.max(1, Math.min(10, p.height() - 15))
   const list = createMemo(() => book().notes)
   const selected = () => list()[choice()]
   const first = () => clamp(choice() - rows() + 1, 0, list().length - rows())
@@ -91,16 +96,39 @@ export function reviewNotes(p: Input) {
       ? progress(p.state()!, book(), stamps())
       : { viewed: new Set<string>(), skipped: new Set<string>(), todo: [] as string[] },
   )
-  const notes = createMemo(() => {
-    const map = new Map<string, Note[]>()
-    for (const n of list())
-      if (n.source === source() && n.status !== "resolved") {
-        const entry = map.get(n.file) ?? []
-        entry.push(n)
-        map.set(n.file, entry)
-      }
-    return map
-  })
+  const refs = createMemo(() => numbers(book()))
+  const history = createMemo(() => threads(book()))
+  const origin = (n: Note) => history().roots.get(n.id) ?? n
+  const latest = (n: Note) => history().latest.get(origin(n)) ?? n
+  const earlier = (n: Note) => n.sent && latest(n) !== n
+  const sent = createMemo(() => [...history().latest.values()])
+  const addressed = createMemo(() => sent().filter((n) => n.status === "addressed").length)
+  const resolved = createMemo(() => sent().filter((n) => n.status === "resolved").length)
+  const notes = createMemo(() => (p.state() ? noteFiles(p.state()!, book()) : new Map<string, Note[]>()))
+  const [threadID, selectThread] = createSignal("")
+  const visible = createMemo(() => (notes().get(p.change()?.file ?? "") ?? []).filter((n) => n.sent))
+  const thread = () => visible().find((n) => n.id === threadID()) ?? visible()[0]
+  const ref = (n: Note) => refs().get(n.id)
+  const refStatus = (n: Note) =>
+    earlier(n) && n.status !== "resolved" ? "earlier" : n.status === "sent" && n.reply ? "open" : n.status
+  const tone = (n: Note) =>
+    n.status === "resolved"
+      ? theme().diff.text.added
+      : refStatus(n) === "addressed"
+        ? theme().text.feedback.warning.base
+        : accent()
+  const outcome = () => book().run?.outcome
+  const warningText = () =>
+    outcome() && outcome() !== "succeeded"
+      ? (outcome() === "unknown" ? "Completion unconfirmed" : "Prompt " + outcome()) +
+        " · Edits may be partial. Check the chat. Comments stay unverified."
+      : ""
+  function cycle(by: number) {
+    const list = visible()
+    if (!list.length) return p.notice("No open threads here · R review")
+    const i = list.indexOf(thread()!)
+    selectThread(list[(i + by + list.length) % list.length].id)
+  }
   const outdated = (n: Note) =>
     invalid().has(n.id) || (n.source === source() && stamps().get(n.file) !== n.stamp)
   const text = createMemo(
@@ -109,6 +137,8 @@ export function reviewNotes(p: Input) {
   const viewed = () => marks().viewed.size + "/" + (p.state()?.files.length ?? 0) + " viewed"
   const counter = () =>
     viewed() +
+    (sent().length ? " · " + resolved() + "/" + sent().length + " resolved" : "") +
+    (addressed() ? " · " + addressed() + " to verify" : "") +
     (marks().skipped.size ? " · " + marks().skipped.size + " skipped" : "") +
     (saved().length ? " · " + saved().length + " pending" : "") +
     (dirty() ? " · " + dirty() + (dirty() === 1 ? " draft" : " drafts") : "")
@@ -232,7 +262,7 @@ export function reviewNotes(p: Input) {
     report("")
     setOpen(skip ? "skip" : "note")
   }
-  function comment(skip = false) {
+  function comment(skip = false, reply?: Note) {
     const s = p.state(),
       f = p.change()
     if (!s || !f) return p.notice("Choose a file")
@@ -246,9 +276,32 @@ export function reviewNotes(p: Input) {
       const n = skip
         ? { ...newNote(s, { ...f, file: "skip", previous: undefined }, stamp), file: f.file }
         : newNote(s, f, stamp, a)
+      if (reply) n.followup = reply.id
       n.full = p.full()
       record(f.file, stamp)
       start(n, skip)
+    })
+  }
+  function replyTo(note: Note, fromList = false) {
+    const parent = latest(note)
+    if (!parent.sent || parent.status === "resolved") return report("Reopen this thread with z first")
+    const unsent = list().find((n) => n.followup === parent.id && !n.sent && n.status !== "resolved")
+    if (unsent) return start(unsent)
+    if (!fromList) return comment(false, parent)
+    // A file may not have changed since the last review. In that case
+    // follow up on the current branch file, never on an obsolete excerpt.
+    void task("Checking…", async () => {
+      const state = p.state()!
+      const find = (s: Comparison) =>
+        s.files.find((f) => f.file === parent.file || f.previous === parent.file)
+      const s = find(state)
+        ? state
+        : await compare(state, "branch", state.base === state.defaultBase ? "" : state.base, signal)
+      const f = find(s)
+      if (!f) throw Error("File no longer in this comparison · choose a new location")
+      const note = newNote(s, f, await identity(s, f, signal))
+      note.followup = parent.id
+      start(note)
     })
   }
   function finish(draft: boolean) {
@@ -279,6 +332,13 @@ export function reviewNotes(p: Input) {
       await save((b) => saveNote(b, n, body, draft))
       p.cancel()
       if (fromSummary) {
+        if (n.followup)
+          choose(
+            Math.max(
+              0,
+              list().findIndex((item) => item.id === n.id),
+            ),
+          )
         // Some terminals send separate presses instead of a repeat flag.
         sendAfter = performance.now() + 600
         setOpen("review")
@@ -307,12 +367,11 @@ export function reviewNotes(p: Input) {
     const s = p.state()
     if (!s || open()) return
     setToken(randomUUID())
-    choose(
-      Math.max(
-        0,
-        list().findIndex((n) => n.status === "pending" || n.status === "draft"),
-      ),
-    )
+    const ready = list().findIndex((n) => n.status === "pending" || n.status === "draft")
+    const active = thread()
+      ? list().indexOf(thread()!)
+      : list().findIndex((n) => n.sent && !earlier(n) && n.status !== "resolved")
+    choose(Math.max(0, ready < 0 ? active : ready))
     setOpen("review")
     type("")
     warn("")
@@ -355,8 +414,7 @@ export function reviewNotes(p: Input) {
     void task("Updating…", async () => {
       await save((b) => {
         const item = b.notes.find((note) => note.id === n.id)!
-        if (action === "z")
-          item.status = item.status === "resolved" ? (item.sent ? "sent" : "draft") : "resolved"
+        if (action === "z") resolveNote(b, item)
         if (action === "x" && item.status === "pending") item.status = "draft"
       })
     })
@@ -391,8 +449,8 @@ export function reviewNotes(p: Input) {
     }
     if (k === "?") return help()
     const by = k === "j" || k === "down" ? 1 : k === "k" || k === "up" ? -1 : pageStep(k, rows())
-    if (open() === "request") {
-      if (escape || k === "P") setOpen("review")
+    if (open() === "request" || open() === "thread") {
+      if (escape || (open() === "thread" ? k === "t" : k === "P")) setOpen("review")
       else if (by) scroller?.scrollBy(by)
       return
     }
@@ -418,11 +476,15 @@ export function reviewNotes(p: Input) {
       return submit()
     }
     const n = selected()
+    if (k === "t" && n) return setOpen("thread")
     if (!n || book().attempt) return
     if (k === "return") {
       close()
-      p.visit(n)
+      const target = n.sent ? latest(n) : n
+      selectThread(target.id)
+      p.visit(target)
     }
+    if ((k === "e" || k === "c") && n.sent) return replyTo(n, true)
     if (k === "e") start(n)
     if (k === "x" || k === "z") alter(n, k)
   }
@@ -432,6 +494,64 @@ export function reviewNotes(p: Input) {
   }
   onCleanup(() => alive.abort())
 
+  function transcript(n: Note) {
+    const root = origin(n)
+    return list()
+      .filter((item) => origin(item) === root)
+      .map((item) =>
+        [
+          ref(item) + "  " + location(item) + "  ·  " + refStatus(item),
+          ...(item.anchor ? item.anchor.excerpt.map((line) => "> " + clean(line)) : []),
+          "You    " + clean(item.body),
+          ...(item.reply ? ["Agent  " + label(item.reply.text)] : []),
+        ].join("\n"),
+      )
+      .join("\n\n")
+  }
+  function Thread() {
+    return (
+      <Show when={thread()}>
+        {(n) => (
+          <box backgroundColor={theme().background.raised.base} paddingX={1} flexShrink={0}>
+            <text fg={tone(n())} truncate>
+              <b>
+                {ref(n()) +
+                  "  " +
+                  (n().status === "addressed" ? "Addressed · verify" : n().reply ? "Open" : "Sent · verify")}
+              </b>
+              <span style={{ fg: muted() }}>
+                {visible().length > 1
+                  ? "   " + (visible().indexOf(n()) + 1) + "/" + visible().length + "  , . Switch"
+                  : ""}
+              </span>
+            </text>
+            <Show when={origin(n()) !== n()}>
+              <text fg={muted()} truncate>
+                {ref(origin(n())) + "  " + label(origin(n()).body)}
+              </text>
+            </Show>
+            <text fg={theme().text.base} truncate>
+              {"You    " + label(n().body)}
+            </text>
+            <Show when={p.height() >= 17 && n().anchor}>
+              {(a) => (
+                <text fg={muted()} truncate>
+                  {"Was    " + a().side + " " + a().first + "  " + label(a().excerpt.join("  "))}
+                </text>
+              )}
+            </Show>
+            <Show when={n().reply}>
+              {(reply) => (
+                <text fg={tone(n())} truncate>
+                  {"Agent  " + label(reply().text)}
+                </text>
+              )}
+            </Show>
+          </box>
+        )}
+      </Show>
+    )
+  }
   function Overlay() {
     const fg = () => theme().text.base,
       green = () => theme().diff.text.added,
@@ -462,16 +582,29 @@ export function reviewNotes(p: Input) {
             </text>
             <text fg={fg()}>
               {
-                "Comment   Ctrl+Enter or F2 saves locally. Enter adds a line.\nEsc keeps an unfinished draft. Ctrl+Y copies. Ctrl+X discards edits.\nSummary   Enter visits a note. e edits it. x excludes it as a draft.\nz resolves or reopens. P previews exactly what will be sent.\nCtrl+Enter or :submit sends pending comments to the named agent.\nDelivery unknown? Check the chat first, then :accepted or :unsent."
+                "Comment   Ctrl+Enter or F2 saves locally. Enter adds a line.\nEsc keeps an unfinished draft. Ctrl+Y copies. Ctrl+X discards edits.\nSummary   Enter visits a note. t shows the full thread.\ne edits. c replies to sent notes. x excludes a pending note.\nYellow means the agent reported a fix. Only you resolve with z.\nP previews exactly what will be sent.\nCtrl+Enter or :submit sends pending comments to the named agent.\nDelivery unknown? Check the chat first, then :accepted or :unsent."
               }
             </text>
             <text fg={accent2()}>Esc Back</text>
           </Show>
           <Show when={open() === "note" || open() === "skip"}>
             <text fg={accent()} truncate>
-              <b>{open() === "skip" ? "Skip file   " : "Comment   "}</b>
+              <b>
+                {open() === "skip"
+                  ? "Skip file   "
+                  : editing()?.followup
+                    ? "Reply to " + refs().get(editing()!.followup!) + "   "
+                    : "Comment   "}
+              </b>
               {editing() ? location(editing()!) : ""}
             </text>
+            <Show when={list().find((n) => n.id === editing()?.followup)}>
+              {(parent) => (
+                <text fg={muted()} truncate>
+                  {label(parent().body)}
+                </text>
+              )}
+            </Show>
             <Show when={editing()?.anchor}>
               {(a) => (
                 <box maxHeight={Math.max(1, p.height() - 11)} overflow="hidden">
@@ -523,6 +656,11 @@ export function reviewNotes(p: Input) {
             <text fg={green()} truncate>
               {counter() + (all() ? "   " + all() : "")}
             </text>
+            <Show when={warningText()}>
+              <text fg={theme().text.feedback.warning.base} truncate>
+                {warningText()}
+              </text>
+            </Show>
             <Show when={book().attempt}>
               <text fg={theme().diff.text.removed}>
                 Delivery unknown · Check chat first, then :accepted or :unsent
@@ -541,25 +679,34 @@ export function reviewNotes(p: Input) {
                   onMouseDown={() => choose(first() + i)}
                 >
                   <text truncate fg={choice() === first() + i ? accent() : fg()}>
-                    {(choice() === first() + i ? "▸ " : "  ") +
-                      (outdated(n()) && n().status === "pending" ? "Needs recheck" : n().status) +
-                      "  " +
-                      scopes[n().scope] +
-                      "  " +
-                      location(n()) +
-                      "   " +
-                      label(n().body)}
+                    <span style={{ fg: tone(n()) }}>
+                      {(choice() === first() + i ? "▸ " : "  ") +
+                        ref(n()) +
+                        (n().followup && refs().has(n().followup!) ? " ↳ " + refs().get(n().followup!) : "") +
+                        " " +
+                        (outdated(n()) && n().status === "pending" ? "Needs recheck" : refStatus(n()))}
+                    </span>
+                    {"  " + scopes[n().scope] + "  " + location(n()) + "   " + label(n().body)}
                   </text>
                 </box>
               )}
             </Index>
             <Show when={selected()}>
               {(n) => (
-                <box minHeight={1} maxHeight={3} marginTop={1} overflow="hidden">
+                <box minHeight={1} maxHeight={4} marginTop={1} overflow="hidden">
                   <text fg={muted()} truncate>
                     {n().anchor ? label(n().anchor!.excerpt.join("  ")) : "File comment"}
                   </text>
-                  <text fg={fg()}>{clean(n().body)}</text>
+                  <text fg={fg()} truncate>
+                    {label(n().body)}
+                  </text>
+                  <Show when={n().reply}>
+                    {(reply) => (
+                      <text fg={tone(n())} truncate>
+                        {"Agent  " + label(reply().text)}
+                      </text>
+                    )}
+                  </Show>
                 </box>
               )}
             </Show>
@@ -569,7 +716,7 @@ export function reviewNotes(p: Input) {
               </text>
             </Show>
             <text fg={muted()} truncate>
-              Enter Visit e Edit x Exclude z Resolve P Preview ? Help Esc Back
+              Enter Visit · t Thread · c Reply · z Resolve · P Preview · ? Help
             </text>
             <Show when={saved().length && !book().attempt}>
               <text fg={accent2()} onMouseDown={() => submit()}>
@@ -581,9 +728,13 @@ export function reviewNotes(p: Input) {
               <text fg={accent()}>{command() + "▏"}</text>
             </Show>
           </Show>
-          <Show when={open() === "request"}>
+          <Show when={open() === "request" || open() === "thread"}>
             <text fg={accent()}>
-              <b>Outgoing review · {target()}</b>
+              <b>
+                {open() === "thread"
+                  ? "Review thread " + ref(origin(selected()))
+                  : "Outgoing review · " + target()}
+              </b>
             </text>
             <scrollbox
               ref={(el) => {
@@ -593,7 +744,7 @@ export function reviewNotes(p: Input) {
               scrollX={false}
             >
               <text fg={fg()} wrapMode="char">
-                {clean(text())}
+                {open() === "thread" ? transcript(selected()) : clean(text())}
               </text>
             </scrollbox>
             <text fg={muted()}>j/k Scroll Esc Back</text>
@@ -615,6 +766,13 @@ export function reviewNotes(p: Input) {
     defer,
     thaw,
     comment,
+    thread,
+    originalRow: createMemo(() => originalRow(thread(), book().run, p.lines())),
+    cycle,
+    Thread,
+    warningText,
+    reply: () => thread() && replyTo(thread()!),
+    resolve: () => thread() && alter(thread()!, "z"),
     mark,
     notes,
     marks,

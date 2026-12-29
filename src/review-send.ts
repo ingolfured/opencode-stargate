@@ -1,6 +1,7 @@
 import type { Context } from "@opencode/plugin/tui/context"
 import { compare, lastTurn, repository, type Repo, type Comparison } from "./review.js"
 import {
+  digest,
   reviewID,
   sourceID,
   pending,
@@ -65,7 +66,7 @@ export async function validateNotes(
   }
   return stale
 }
-export async function settle(dir: string, b: Book, accepted: boolean) {
+export async function settle(dir: string, b: Book, accepted: boolean, messageID?: string) {
   const attempt = b.attempt!
   const next = await writeBook(dir, b, (book) => {
     if (accepted) {
@@ -74,6 +75,7 @@ export async function settle(dir: string, b: Book, accepted: boolean) {
           n.status = "sent"
           n.sent = attempt.id
         }
+      book.run = { id: attempt.id, target: attempt.target, messageID, hash: digest(attempt.text) }
       book.snapshot = attempt.snapshot
       book.gap = attempt.reason
     }
@@ -103,6 +105,7 @@ type Options = {
 export async function sendReview(o: Options) {
   const { ctx, dest, repo, dir, book, id, signal, update } = o
   if (book.attempt) throw Error("Delivery unknown · check the original chat")
+  if (book.run && !book.run.outcome) throw Error("Wait for the previous review to finish")
   const text = requestText(book, repo, id)
   if (!text) throw Error("Nothing to send")
   if (Buffer.byteLength(text) > 128 * 1024) throw Error("Review exceeds 128 KiB · send fewer notes")
@@ -180,7 +183,7 @@ export async function sendReview(o: Options) {
       { signal: AbortSignal.timeout(12000) },
     )
     if (received?.sessionID !== target) throw Error("No confirmation")
-    update(await settle(dir, locked, true))
+    update(await settle(dir, locked, true, received.id))
     return target
   } catch (e) {
     const status = (e as { status?: number })?.status

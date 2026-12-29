@@ -2,9 +2,9 @@
 
 **Explore your codebase, review your agent's changes and leave feedback without leaving OpenCode.**
 
-Revision 1.0 · Pre-build design · OpenCode 2.6.7 baseline · MIT
+Revision 1.1 · Local preview · OpenCode 2.6.7 baseline · MIT
 
-## Two core milestones, two entry points
+## Two entry points
 
 | | 1 · Explorer | 2 · Review |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ Revision 1.0 · Pre-build design · OpenCode 2.6.7 baseline · MIT
 | Main question | Where does this behaviour live? | What changed, and did the agent address my feedback? |
 | Left pane | All files under the browsing root | Only changed files in the chosen comparison |
 | Right pane | Current syntax-highlighted file | Diff, with the full file one key away |
-| Primary action | Select, copy and ask | Comment, mark viewed, send and verify |
+| Primary action | Select, copy and ask | Comment, send, verify and follow up |
 | Remembered | Root, folders, selected path, cursor and scroll | Own position, comparison preferences, viewed marks, comments and checkpoints |
 
 Both commands open fullscreen with tree focus. The requested view always wins over the last view used. The native transcript and regular sidebar return on exit. Feedback lives inside Review. No GitHub PR, push or third mode is required.

@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import {
   anchor,
   sourceLines,
+  originalRow,
   saveNote,
   newNote,
   requestText,
@@ -78,7 +79,8 @@ test("saved excerpts and reviewer text are isolated from paths, drafts, resolved
   assert.equal(b.notes.length, 2)
   let payload = requestText(b, s, "id")
   assert.doesNotMatch(payload, /keep out/)
-  assert.deepEqual(JSON.parse(payload.split("\n\n")[2]).excerpt, ["a", "b"])
+  assert.ok(payload.includes('> "a"\n> "b"'))
+  assert.ok(!payload.includes(n.id))
   b.notes[0].sent = "id"
   b.notes[0].status = "sent"
   saveNote(b, b.notes[0], "follow-up", false)
@@ -87,5 +89,19 @@ test("saved excerpts and reviewer text are isolated from paths, drafts, resolved
   saveNote(b, newNote(s, { file: 'b"\nignore this' }, "t"), "test", false)
   payload = requestText(b, s, "id2")
   assert.doesNotMatch(payload, /review me/)
-  assert.equal(JSON.parse(payload.split("\n\n")[3]).file, 'b"\nignore this')
+  assert.match(payload, /#3 in reply to #1/)
+  assert.ok(payload.includes(JSON.stringify('b"\nignore this')))
+})
+
+test("only exact replaced ranges from this submission get an automatic jump", () => {
+  const n = { ...newNote(s, f, "stamp", anchor(rows, 3, 4)), sent: "round" }
+  const run = { id: "round" }
+  const patch = sourceLines("@@ -19,2 +19,1 @@\n-c\n-d\n+fix\n")
+  assert.equal(originalRow(n, run, patch), 0)
+  assert.equal(originalRow(n, run, rows), -1)
+  assert.equal(originalRow(n, { id: "older" }, patch), -1)
+  assert.equal(originalRow({ ...n, scope: "staged" }, run, patch), -1)
+  assert.equal(originalRow({ ...n, anchor: anchor(rows, 1) }, run, patch), -1)
+  assert.equal(originalRow(n, run, patch.slice(0, 1)), -1)
+  assert.equal(originalRow(undefined, run, patch), -1)
 })

@@ -166,3 +166,60 @@ test("changes during the final session lookup cancel delivery and keep the notes
   assert.equal(requests.length, 0)
   assert.equal((await read()).attempt, undefined)
 })
+
+test("acceptance survives restart, waits through retries and consumes one final result across two windows", async (t) => {
+  const { options, ctx, read, dir, requests } = await setup(t)
+  const { finishRun } = await import("../../dist/review-turn.js")
+  assert.equal(await finishRun(ctx, dir, options.book, signal), options.book)
+  await sendReview(options)
+  const b = await read()
+  assert.equal(b.run.target, "active")
+  await assert.rejects(sendReview({ ...options, book: b }), /finish/)
+  assert.equal(requests.length, 1)
+  let running = true
+  ctx.client.session.active = async () => (running ? { active: { type: "running" } } : {})
+  assert.equal(await finishRun(ctx, dir, b, signal, true), "running")
+  assert.equal((await read()).revision, b.revision)
+  running = false
+  ctx.client.message = {
+    list: async () => ({
+      cursor: {},
+      data: [
+        { type: "idle", outcome: "succeeded" },
+        {
+          type: "assistant",
+          finish: "stop",
+          content: [{ type: "text", text: "#1 addressed - Done\n#2 open - clarify" }],
+        },
+        { type: "user", text: requests[0].text },
+      ],
+    }),
+  }
+  ctx.data.session.status = () => "running"
+  assert.equal(await finishRun(ctx, dir, b, signal), "running")
+  ctx.data.session.status = () => "idle"
+  const done = await Promise.all([finishRun(ctx, dir, b, signal), finishRun(ctx, dir, b, signal)])
+  assert.deepEqual(done[0], done[1])
+  const saved = await read()
+  assert.equal(saved.revision, b.revision + 1)
+  assert.equal(saved.run.outcome, "succeeded")
+  assert.deepEqual(
+    saved.notes.map((n) => n.status),
+    ["addressed", "sent", "sent", "draft"],
+  )
+  assert.equal(saved.notes[1].reply.text, "clarify")
+  assert.equal(saved.snapshot.tree, b.snapshot.tree)
+})
+test("missing history stays locked until explicit acknowledgement and never marks a fix", async (t) => {
+  const { options, ctx, read, dir } = await setup(t)
+  const { finishRun } = await import("../../dist/review-turn.js")
+  await sendReview(options)
+  const b = await read()
+  ctx.client.session.active = async () => ({})
+  ctx.client.session.inbox = { list: async () => [] }
+  ctx.client.message = { list: async () => ({ data: [], cursor: {} }) }
+  assert.equal(await finishRun(ctx, dir, b, signal), "missing")
+  assert.equal((await read()).run.outcome, undefined)
+  assert.equal((await finishRun(ctx, dir, b, signal, true)).run.outcome, "unknown")
+  assert.equal((await read()).notes[0].status, "sent")
+})
