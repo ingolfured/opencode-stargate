@@ -19,7 +19,7 @@ import {
   toggleMark,
 } from "../../dist/review-feedback.js"
 import { pullFiles } from "../../dist/github.js"
-import { reports } from "../../dist/review-turn.js"
+import { reports, testResults } from "../../dist/review-turn.js"
 import { compare, repository } from "../../dist/review.js"
 import { checkpoint, discard, snapshot, verifyFixes } from "../../dist/review-store.js"
 import { feature, git } from "../support/review.js"
@@ -89,7 +89,15 @@ bench(
 bench(
   "Prepare 25 comments",
   () => requestText(b, state, "test"),
-  (text) => assert.equal(text.split("\n\n").length, 28),
+  (text) => {
+    const headers = [...text.matchAll(/^#(\d+) · "([^"]+)"/gm)]
+    assert.deepEqual(
+      headers.map(([, number, file]) => [Number(number), file]),
+      b.notes.map((note, i) => [i + 1, note.file]),
+    )
+    assert.equal(text.match(/^Reviewer "Check this line"$/gm)?.length, 25)
+    assert.match(text, /TEST PASS \| exact command/)
+  },
   5,
 )
 const githubFiles = files.map((f) => ({
@@ -116,6 +124,19 @@ bench(
   (result) => {
     assert.equal(result.size, 25)
     assert.equal(result.get(25).addressed, true)
+  },
+  5,
+)
+const attempts = b.notes.map((_, i) => "TEST PASS | node --test " + i + ".test.js | 1 passed")
+const tested = [message, "TEST FAIL | node --test 0.test.js | retry budget exceeded", ...attempts].join("\n")
+bench(
+  "Parse tests including a retry",
+  () => testResults(tested),
+  (result) => {
+    assert.equal(result.length, 26)
+    assert.deepEqual(result[0], { status: "FAIL", detail: "node --test 0.test.js | retry budget exceeded" })
+    assert.equal(result[1].status, "PASS")
+    assert.equal(result.at(-1).detail, "node --test 24.test.js | 1 passed")
   },
   5,
 )
