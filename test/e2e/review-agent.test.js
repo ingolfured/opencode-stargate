@@ -9,7 +9,7 @@ import { setupPR } from "../support/github.js"
 
 // Keep the real OpenCode inbox, tool loop, streaming, idle marker and history.
 // Only the model is scripted, on loopback. The test controls the last token.
-async function localAgent(t, box, tools, answer) {
+async function localAgent(t, box, tools, answer, id = "local") {
   const finish = Promise.withResolvers()
   let steps = 0
   const server = createServer(async (req, res) => {
@@ -56,8 +56,18 @@ async function localAgent(t, box, tools, answer) {
     server.close()
   })
   await new Promise((resolve, reject) => server.on("error", reject).listen(0, "127.0.0.1", resolve))
+  // Home can render before its configured model is ready. Limit the test
+  // process to loopback and wait for the named model before opening Review.
+  Object.assign(box.env, {
+    STARGATE_TEST_AGENT: "live",
+    HTTP_PROXY: "http://127.0.0.1:1",
+    HTTPS_PROXY: "http://127.0.0.1:1",
+    NO_PROXY: "127.0.0.1,localhost,::1",
+  })
   const config = {
-    model: "lab/local",
+    model: "lab/" + id,
+    agents: { build: { model: "lab/" + id } },
+    policies: [{ action: "provider.use", resource: "opencode", effect: "deny" }],
     share: "disabled",
     update: "disable",
     providers: {
@@ -66,7 +76,11 @@ async function localAgent(t, box, tools, answer) {
         package: "@ai-sdk/openai-compatible",
         settings: { apiKey: "test", baseURL: "http://127.0.0.1:" + server.address().port + "/v1" },
         models: {
-          local: { name: "Local", capabilities: { tools: true }, limit: { context: 64000, output: 4096 } },
+          [id]: {
+            name: "Stargate Loopback",
+            capabilities: { tools: true },
+            limit: { context: 64000, output: 4096 },
+          },
         },
       },
     },
@@ -75,7 +89,7 @@ async function localAgent(t, box, tools, answer) {
   return { finish: finish.resolve, steps: () => steps }
 }
 test("OpenCode keeps Review closed during a tool step and an unfinished final answer", async (t) => {
-  const box = await fixture(t, { startHome: true })
+  const box = await fixture(t, { startHome: true, receiver: true })
   await feature(box.root)
   const path = join(box.root, "config.ts")
   const agent = await localAgent(
@@ -85,6 +99,7 @@ test("OpenCode keeps Review closed during a tool step and an unfinished final an
     "#1 addressed - Final limit is five.\nTEST FAIL | npm test | retries.limit expected 3 got 5\nTEST PASS | npm test -- retries | 1 passed, suite not rerun",
   )
   const ui = await terminal(t, box, 88, 22)
+  await ui.until(/Stargate Loopback/)
   await ui.press("\x1br", /timeout = 2000/)
   await ui.press("c", /Save locally/)
   await ui.press("Set retries to five.\x1bOQ", /1 pending/)
@@ -124,7 +139,6 @@ test("OpenCode keeps Review closed during a tool step and an unfinished final an
 test("PR feedback opens a local diff only after the OpenCode agent commits twice and finishes", async (t) => {
   const box = await fixture(t, { startHome: true, receiver: true })
   await setupPR(box)
-  box.env.STARGATE_TEST_AGENT = "live"
   const root = box.root
   const baseline = await git(root, "rev-parse", "HEAD")
   const tools = [800, 600].map((ms) => ({
@@ -145,6 +159,7 @@ test("PR feedback opens a local diff only after the OpenCode agent commits twice
   })
   const agent = await localAgent(t, box, tools, "#1 addressed - Three attempts now take 1800 ms.")
   const ui = await terminal(t, box, 96, 24)
+  await ui.until(/Stargate Loopback/)
   await ui.press("\x1bg", /timeout = 750/)
   await ui.press("tc", /Save locally/)
   await ui.press("Keep the total within budget.\x1bOQ", /1 pending/)
@@ -182,4 +197,19 @@ test("PR feedback opens a local diff only after the OpenCode agent commits twice
   await ui.press("t", /Review thread #1/)
   assert.match(ui.screen(), /Keep the total within budget/)
   assert.equal(await git(root, "rev-parse", "HEAD"), await git(root, "rev-parse", "feature/retry"))
+})
+
+test("review harness rejects a different session model before forwarding a prompt", async (t) => {
+  const box = await fixture(t, { startHome: true, receiver: true })
+  await feature(box.root)
+  const agent = await localAgent(t, box, [], "Unexpected prompt", "wrong")
+  const ui = await terminal(t, box, 92, 24)
+  await ui.until(/Stargate Loopback/)
+  await ui.press("\x1br", /timeout = 2000/)
+  await ui.press("c", /Save locally/)
+  await ui.press("Test fixture only.\x1bOQ", /1 pending/)
+  await ui.press("R", /Review summary/)
+  await ui.press(":submit\r", /Rejected · comments kept/)
+  assert.match(ui.screen(), /1 pending/)
+  assert.equal(agent.steps(), 0)
 })

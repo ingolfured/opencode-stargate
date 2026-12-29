@@ -22,7 +22,26 @@ export default {
         return path in data ? Response.json(data[path]) : new Response(null, { status: 404 })
       }
     }
-    if (process.env.STARGATE_TEST_AGENT === "live") return plugin.setup(ctx)
+    if (process.env.STARGATE_TEST_AGENT === "live") {
+      const original = ctx.client.session
+      const session = {
+        ...original,
+        async prompt(request, options) {
+          const { model } = await original.get({ sessionID: request.sessionID })
+          if (model?.providerID !== "lab" || model.id !== "local") {
+            throw Object.assign(new Error("Expected the loopback model"), { status: 403 })
+          }
+          return original.prompt(request, options)
+        },
+      }
+      return plugin.setup({
+        ...ctx,
+        get location() {
+          return ctx.location
+        },
+        client: { ...ctx.client, session },
+      })
+    }
     let count = 0
     const control = join(process.env.HOME, "reply.json")
     const turn = () => (existsSync(control) ? JSON.parse(readFileSync(control, "utf8")) : {})
