@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, readlink, readdir, link, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join, isAbsolute } from "node:path"
+import { join, isAbsolute, dirname, basename } from "node:path"
 import { inside } from "./files.js"
+import { remote } from "./github.js"
 import { gitReader } from "./services.js"
 import {
   readDisk as disk,
@@ -12,11 +13,13 @@ import {
   type Change,
   type Comparison,
   type Repo,
+  type PullRef,
 } from "./review.js"
 import {
   digest,
   emptyBook,
   protectedFile,
+  localID,
   reviewID,
   sourceID,
   markID,
@@ -37,6 +40,46 @@ export function directory(repo: Repo) {
   )
   if (inside(repo.root, path)) throw Error("Private review storage must be outside this worktree")
   return path
+}
+// The PR book owns the checkpoint. The branch keeps just a reference,
+// leaving its own drafts, viewed marks and previous checkpoint intact.
+export async function linkFixes(dir: string, book: Book, link: PullRef) {
+  const id = book.snapshot?.local
+  if (!id || !/^[a-f0-9]{64}$/.test(id) || basename(dir) !== book.review) return
+  const local = join(dirname(dir), id)
+  for (let retry = 0; ; retry++) {
+    const branch = await loadBook(local, id)
+    if (branch.link?.slug === link.slug && branch.link.number === link.number) return
+    try {
+      await writeBook(local, branch, (b) => {
+        b.link = link
+      })
+      return
+    } catch (e) {
+      if (retry || !(e instanceof Error) || e.message !== stale) throw e
+    }
+  }
+}
+
+// Resolve the binding using local Git only. A branch name can be reused
+// after a checkout, force push or change of remote.
+export async function verifyFixes(repo: Repo, b: Book, signal: AbortSignal) {
+  const snap = b.snapshot
+  if (
+    !repo.fixes ||
+    !snap?.local ||
+    b.review !== reviewID(repo) ||
+    snap.local !== localID(repo) ||
+    (await remote(repo, signal)).toLowerCase() !== repo.fixes.slug.toLowerCase()
+  )
+    throw Error("No matching PR checkpoint · d for local sources")
+  if (repo.head !== snap.head) {
+    if (!/^[0-9a-f]{40,64}$/.test(snap.head)) throw Error("Invalid checkpoint commit")
+    await gitReader(repo.root, signal)("merge-base", "--is-ancestor", snap.head, repo.head).catch(() => {
+      signal.throwIfAborted()
+      throw Error("Branch history changed · d for local sources")
+    })
+  }
 }
 export function checkpoint(dir: string, snapshot?: Snapshot) {
   if (!snapshot) return
@@ -94,6 +137,8 @@ export async function writeBook(dir: string, book: Book, mutate: (b: Book) => vo
 const live = (s: Comparison) => s.scope === "branch" || s.scope === "working" || s.scope === "since"
 export async function identity(s: Comparison, f: Change, signal: AbortSignal) {
   signal.throwIfAborted()
+  if (s.scope === "github")
+    return digest(JSON.stringify([f.previous, f.file, f.patch, f.status, f.additions, f.deletions]))
   if (protectedFile(f))
     return digest(JSON.stringify([f.oldID, f.newID, f.additions, f.deletions, f.before, f.after]))
   let after = f.newID

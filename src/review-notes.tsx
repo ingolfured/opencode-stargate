@@ -1,4 +1,5 @@
 import { createMemo, createSignal, Show, Index, onCleanup } from "solid-js"
+import type { Discussion } from "./github.js"
 import { randomUUID } from "node:crypto"
 import type { KeyEvent, TextareaRenderable, ScrollBoxRenderable } from "@opentui/core"
 import type { Props } from "./explorer.js"
@@ -7,9 +8,12 @@ import { keyName, pageStep, character } from "./controls.js"
 import { compare, detail, scopes, type Change, type Comparison, type Preview, type Repo } from "./review.js"
 import { copy } from "./services.js"
 import {
+  digest,
   anchor,
   emptyBook,
   location,
+  matchingCheckout,
+  inView,
   newNote,
   nextPending,
   numbers,
@@ -24,6 +28,7 @@ import {
   reviewID,
   saveNote,
   sourceID,
+  sourceLines,
   toggleMark,
   type Book,
   type Note,
@@ -85,10 +90,10 @@ export function reviewNotes(p: Input) {
   let restoreDraft = "",
     pendingRefresh = false
   const rows = () => Math.max(1, Math.min(10, p.height() - 15))
-  const list = createMemo(() => book().notes)
+  const list = createMemo(() => book().notes.filter((n) => inView(n, p.state())))
   const selected = () => list()[choice()]
   const first = () => clamp(choice() - rows() + 1, 0, list().length - rows())
-  const saved = createMemo(() => pending(book()))
+  const saved = createMemo(() => pending(book(), p.state()))
   const dirty = createMemo(() => list().filter((n) => n.status === "draft").length)
   const source = () => (p.state() ? sourceID(p.state()!) : "")
   const marks = createMemo(() =>
@@ -101,7 +106,7 @@ export function reviewNotes(p: Input) {
   const origin = (n: Note) => history().roots.get(n.id) ?? n
   const latest = (n: Note) => history().latest.get(origin(n)) ?? n
   const earlier = (n: Note) => n.sent && latest(n) !== n
-  const sent = createMemo(() => [...history().latest.values()])
+  const sent = createMemo(() => [...history().latest.values()].filter((n) => inView(n, p.state())))
   const addressed = createMemo(() => sent().filter((n) => n.status === "addressed").length)
   const resolved = createMemo(() => sent().filter((n) => n.status === "resolved").length)
   const notes = createMemo(() => (p.state() ? noteFiles(p.state()!, book()) : new Map<string, Note[]>()))
@@ -130,7 +135,9 @@ export function reviewNotes(p: Input) {
     selectThread(list[(i + by + list.length) % list.length].id)
   }
   const outdated = (n: Note) =>
-    invalid().has(n.id) || (n.source === source() && stamps().get(n.file) !== n.stamp)
+    invalid().has(n.id) ||
+    (n.scope === "github" && n.source !== source()) ||
+    (!n.quote && n.source === source() && stamps().get(n.file) !== n.stamp)
   const text = createMemo(
     () => book().attempt?.text || (p.state() && token() ? requestText(book(), p.state()!, token()) : ""),
   )
@@ -174,7 +181,7 @@ export function reviewNotes(p: Input) {
     }
     setBook(b)
     setAll("")
-    if (s.scope === "since")
+    if (s.scope === "since" && !s.fixes)
       void totals(s, abort).catch(() => {
         if (!abort.aborted) setAll("All unavailable")
       })
@@ -218,7 +225,7 @@ export function reviewNotes(p: Input) {
   async function checkVisible(s: Comparison, f: Change) {
     const before = await identity(s, f, signal)
     const shown = p.preview()
-    if (shown?.text && s.scope !== "turn") {
+    if (shown?.text && s.scope !== "turn" && !s.pull) {
       const now = await detail(s, { ...f, patch: undefined }, p.full(), signal)
       if (
         (p.full() ? now.text !== shown.text : content(now.text) !== content(shown.text)) ||
@@ -282,11 +289,31 @@ export function reviewNotes(p: Input) {
       start(n, skip)
     })
   }
+  function quote(q: Discussion, followup?: string) {
+    const s = p.state()
+    if (!s?.pull) return
+    if (book().attempt) return summary()
+    const file = s.files.find((row) => row.file === q.path)
+    const f = file ?? { file: q.path ?? "PR discussion", status: "M", additions: 0, deletions: 0 }
+    if (protectedFile(f)) return p.notice("Sensitive path · preview hidden")
+    if (q.body.length > 12000) return p.notice("Too long to quote · add a file note instead")
+    void task("Checking…", async () => {
+      const lines = file && q.line ? sourceLines((await detail(s, file, false, signal)).text) : []
+      const i = lines.findIndex((l) => l.line === q.line && l.side === q.side)
+      const n = newNote(s, f, digest(q.body), i < 0 ? undefined : anchor(lines, i))
+      start({ ...n, quote: q, followup })
+    })
+  }
   function replyTo(note: Note, fromList = false) {
     const parent = latest(note)
     if (!parent.sent || parent.status === "resolved") return report("Reopen this thread with z first")
     const unsent = list().find((n) => n.followup === parent.id && !n.sent && n.status !== "resolved")
     if (unsent) return start(unsent)
+    if (parent.quote && p.state()?.pull) {
+      const q = p.state()?.pull?.discussion.find((q) => q.id === parent.quote!.id)
+      if (!q) return report("GitHub comment unavailable")
+      return quote(q, parent.id)
+    }
     if (!fromList) return comment(false, parent)
     // A file may not have changed since the last review. In that case
     // follow up on the current branch file, never on an obsolete excerpt.
@@ -294,9 +321,21 @@ export function reviewNotes(p: Input) {
       const state = p.state()!
       const find = (s: Comparison) =>
         s.files.find((f) => f.file === parent.file || f.previous === parent.file)
-      const s = find(state)
-        ? state
-        : await compare(state, "branch", state.base === state.defaultBase ? "" : state.base, signal)
+      // A PR discussion or an unanswered file can have no local diff. A
+      // thread-only reply quotes the saved discussion, never a guessed line.
+      const q = origin(parent).quote
+      if (state.fixes && q && !find(state)) {
+        const note = newNote(
+          state,
+          { file: parent.file, status: "M", additions: 0, deletions: 0 },
+          digest(q.body),
+        )
+        return start({ ...note, followup: parent.id, quote: q })
+      }
+      const s =
+        state.pull || find(state)
+          ? state
+          : await compare(state, "branch", state.base === state.defaultBase ? "" : state.base, signal)
       const f = find(s)
       if (!f) throw Error("File no longer in this comparison · choose a new location")
       const note = newNote(s, f, await identity(s, f, signal))
@@ -347,7 +386,7 @@ export function reviewNotes(p: Input) {
     })
   }
   async function totals(s: Comparison, stop = signal) {
-    if (s.scope === "branch") return setAll("")
+    if (s.scope === "branch" || s.pull || s.fixes) return setAll("")
     const result = await compare(s, "branch", s.base === s.defaultBase ? "" : s.base, stop)
     const status = progress(result, book(), await stampsFor(result, book(), stop))
     if (stop.aborted || p.state() !== s) return
@@ -502,6 +541,7 @@ export function reviewNotes(p: Input) {
         [
           ref(item) + "  " + location(item) + "  ·  " + refStatus(item),
           ...(item.anchor ? item.anchor.excerpt.map((line) => "> " + clean(line)) : []),
+          ...(item.quote ? ["@" + item.quote.author + "  " + item.quote.body] : []),
           "You    " + clean(item.body),
           ...(item.reply ? ["Agent  " + label(item.reply.text)] : []),
         ].join("\n"),
@@ -530,13 +570,25 @@ export function reviewNotes(p: Input) {
                 {ref(origin(n())) + "  " + label(origin(n()).body)}
               </text>
             </Show>
+            <Show when={p.state()?.fixes && origin(n()).quote}>
+              {(q) => (
+                <text fg={accent()} truncate>
+                  {"@" + q().author + "  " + label(q().body)}
+                </text>
+              )}
+            </Show>
             <text fg={theme().text.base} truncate>
               {"You    " + label(n().body)}
             </text>
             <Show when={p.height() >= 17 && n().anchor}>
               {(a) => (
                 <text fg={muted()} truncate>
-                  {"Was    " + a().side + " " + a().first + "  " + label(a().excerpt.join("  "))}
+                  {(n().scope === "github" ? "PR     " : "Was    ") +
+                    a().side +
+                    " " +
+                    a().first +
+                    "  " +
+                    label(a().excerpt.join("  "))}
                 </text>
               )}
             </Show>
@@ -594,7 +646,9 @@ export function reviewNotes(p: Input) {
                   ? "Skip file   "
                   : editing()?.followup
                     ? "Reply to " + refs().get(editing()!.followup!) + "   "
-                    : "Comment   "}
+                    : p.state()?.pull
+                      ? "Private note   "
+                      : "Comment   "}
               </b>
               {editing() ? location(editing()!) : ""}
             </text>
@@ -602,6 +656,13 @@ export function reviewNotes(p: Input) {
               {(parent) => (
                 <text fg={muted()} truncate>
                   {label(parent().body)}
+                </text>
+              )}
+            </Show>
+            <Show when={editing()?.quote}>
+              {(q) => (
+                <text fg={muted()} truncate>
+                  {"@" + q().author + "  " + label(q().body)}
                 </text>
               )}
             </Show>
@@ -644,11 +705,19 @@ export function reviewNotes(p: Input) {
           <Show when={open() === "review"}>
             <text fg={accent()} truncate>
               <b>Review summary </b>
-              {label(p.state()?.branch || "") +
-                " · " +
-                scopes[p.state()!.scope] +
-                " · " +
-                label(p.state()?.base || "")}
+              {p.state()?.fixes
+                ? "PR #" + p.state()!.fixes!.number + " · Local fixes"
+                : p.state()?.pull
+                  ? p.state()!.pull!.slug +
+                    " #" +
+                    p.state()!.pull!.number +
+                    " · " +
+                    (matchingCheckout(p.state()!) ? "Private feedback · Alt+R to verify" : "Analysis only")
+                  : label(p.state()?.branch || "") +
+                    " · " +
+                    scopes[p.state()!.scope] +
+                    " · " +
+                    label(p.state()?.base || "")}
             </text>
             <text fg={fg()} truncate>
               {"Target    " + target()}
@@ -695,7 +764,11 @@ export function reviewNotes(p: Input) {
               {(n) => (
                 <box minHeight={1} maxHeight={4} marginTop={1} overflow="hidden">
                   <text fg={muted()} truncate>
-                    {n().anchor ? label(n().anchor!.excerpt.join("  ")) : "File comment"}
+                    {n().quote
+                      ? label(n().quote!.body)
+                      : n().anchor
+                        ? label(n().anchor!.excerpt.join("  "))
+                        : "File comment"}
                   </text>
                   <text fg={fg()} truncate>
                     {label(n().body)}
@@ -766,6 +839,7 @@ export function reviewNotes(p: Input) {
     defer,
     thaw,
     comment,
+    quote,
     thread,
     originalRow: createMemo(() => originalRow(thread(), book().run, p.lines())),
     cycle,

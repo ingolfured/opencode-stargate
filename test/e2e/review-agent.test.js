@@ -5,13 +5,11 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fixture, terminal } from "../support/terminal.js"
 import { feature, git } from "../support/review.js"
+import { setupPR } from "../support/github.js"
 
 // Keep the real OpenCode inbox, tool loop, streaming, idle marker and history.
 // Only the model is scripted, on loopback. The test controls the last token.
-test("OpenCode keeps Review closed during a tool step and an unfinished final answer", async (t) => {
-  const box = await fixture(t, { startHome: true })
-  await feature(box.root)
-  const path = join(box.root, "config.ts")
+async function localAgent(t, box, tools, answer) {
   const finish = Promise.withResolvers()
   let steps = 0
   const server = createServer(async (req, res) => {
@@ -32,23 +30,24 @@ test("OpenCode keeps Review closed during a tool step and an unfinished final an
           "\n\n",
       )
     res.writeHead(200, { "Content-Type": "text/event-stream" })
-    if (step === 1) {
+    if (step && step <= tools.length) {
+      const tool = tools[step - 1]
       chunk({ role: "assistant", content: "#1 addressed - premature" })
       chunk({
         tool_calls: [
           {
             index: 0,
-            id: "read_config",
+            id: "call_" + step,
             type: "function",
-            function: { name: "read", arguments: JSON.stringify({ path }) },
+            function: { name: tool.name, arguments: JSON.stringify(tool.args) },
           },
         ],
       })
-    } else if (step === 2) {
-      chunk({ role: "assistant", content: "#1 addressed - Final limit is five." })
+    } else if (step === tools.length + 1) {
+      chunk({ role: "assistant", content: answer })
       await finish.promise
     } else chunk({ role: "assistant", content: "Review retries" })
-    chunk({}, step === 1 ? "tool_calls" : "stop")
+    chunk({}, step && step <= tools.length ? "tool_calls" : "stop")
     res.end("data: [DONE]\n\n")
   })
   t.after(() => {
@@ -73,6 +72,18 @@ test("OpenCode keeps Review closed during a tool step and an unfinished final an
     },
   }
   await writeFile(join(box.home, "config", "opencode", "opencode.json"), JSON.stringify(config))
+  return { finish: finish.resolve, steps: () => steps }
+}
+test("OpenCode keeps Review closed during a tool step and an unfinished final answer", async (t) => {
+  const box = await fixture(t, { startHome: true })
+  await feature(box.root)
+  const path = join(box.root, "config.ts")
+  const agent = await localAgent(
+    t,
+    box,
+    [{ name: "read", args: { path } }],
+    "#1 addressed - Final limit is five.",
+  )
   const ui = await terminal(t, box, 88, 22)
   await ui.press("\x1br", /timeout = 2000/)
   await ui.press("c", /Save locally/)
@@ -94,10 +105,65 @@ test("OpenCode keeps Review closed during a tool step and an unfinished final an
   }
   unsubscribe()
   assert.equal(leaked, false)
-  finish.resolve()
+  agent.finish()
   await ui.until(/Addressed · verify/)
   await ui.until(/retries = 5/)
   assert.match(ui.screen(), /Final limit is five/)
   assert.doesNotMatch(ui.screen(), /premature|retries = 4/)
-  assert.equal(steps, 2)
+  assert.equal(agent.steps(), 2)
+})
+
+test("PR feedback opens a local diff only after the OpenCode agent commits twice and finishes", async (t) => {
+  const box = await fixture(t, { startHome: true, receiver: true })
+  await setupPR(box)
+  box.env.STARGATE_TEST_AGENT = "live"
+  const root = box.root
+  const baseline = await git(root, "rev-parse", "HEAD")
+  const tools = [800, 600].map((ms) => ({
+    name: "bash",
+    args: {
+      description: "Set timeout to " + ms + " ms and commit",
+      command:
+        "printf 'export const retries = 3\\nexport const timeout = " +
+        ms +
+        "\\n' > config.ts && git -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm 'Timeout " +
+        ms +
+        "' -- config.ts",
+    },
+  }))
+  const agent = await localAgent(t, box, tools, "#1 addressed - Three attempts now take 1800 ms.")
+  const ui = await terminal(t, box, 96, 24)
+  await ui.press("\x1bg", /timeout = 750/)
+  await ui.press("tc", /Save locally/)
+  await ui.press("Keep the total within budget.\x1bOQ", /1 pending/)
+  await ui.press("R", /Review summary/)
+  await ui.press(":submit\r", (s) => !s.includes("STARGATE"))
+  await ui.until(/Three attempts now/, 15000)
+  assert.equal(await git(root, "rev-list", "--count", baseline + "..HEAD"), "2")
+  const calls = await box.read("github-calls")
+  await ui.press("\x1br", /Review will open here/)
+  ui.key("rRcz")
+  let leaked = false
+  const off = ui.onFrame(() => {
+    if (/CHANGES|Review summary|Save locally/.test(ui.screen())) leaked = true
+  })
+  await ui.press("\x1be", /TREE\s+Enter/)
+  await ui.press("\x1br", /Review will open here/)
+  off()
+  assert.equal(leaked, false)
+  agent.finish()
+  await ui.until(/Addressed · verify/)
+  await ui.until(/timeout = 600/)
+  assert.match(ui.screen(), /PR #42 · Local fixes/)
+  assert.match(ui.screen(), /timeout = 2000/)
+  assert.match(ui.screen(), /@alex.+two seconds/)
+  assert.match(ui.screen(), /Three attempts now take 1800/)
+  assert.doesNotMatch(ui.screen(), /premature|timeout = 800|notes.md|retry.ts/)
+  assert.equal(await box.read("github-calls"), calls)
+  assert.equal(agent.steps(), 3)
+  await ui.press("z", /1\/1 resolved/)
+  await ui.press("R", /#1 resolved/)
+  await ui.press("t", /Review thread #1/)
+  assert.match(ui.screen(), /Keep the total within budget/)
+  assert.equal(await git(root, "rev-parse", "HEAD"), await git(root, "rev-parse", "feature/retry"))
 })

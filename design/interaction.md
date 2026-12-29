@@ -4,7 +4,7 @@
 
 ## Focus and exit
 
-There are two workspace views, three regular focus targets and temporary overlays. “Normal” means navigating a tree or reading a file or patch, with no text entry, selection or overlay active. The footer always names the active target.
+The current preview has two workspace views, three regular focus targets and temporary overlays. “Normal” means navigating a tree or reading a file or patch, with no text entry, selection or overlay active. The footer always names the active target.
 
 - `/sge` and `Alt+E` open Explorer. `/sgr` and `Alt+R` open Review. Provide separate palette actions and independently configurable bindings, each with an off switch. Neither view is the default for the other. Selecting another view restores its own saved position.
 - In OpenCode's non-empty prompt, leave `Alt+E` to the host's move-to-end action. Never erase a draft. When a terminal intercepts an Alt chord, show the equivalent slash command or palette entry. Explorer is available on Home, in a session and in ordinary Stargate navigation. Leave text overlays, native dialogs and a focused Vim terminal in control.
@@ -179,3 +179,15 @@ The browsing root belongs to Stargate. `C`, `Backspace` and `U` affect tree and 
 Press `Enter` on a current, editable text file in the tree, filename picker or reader. In the reader `e` works too. The preferred terminal sits inside the reader, leaving the tree visible. A clear editor indicator shows **Vim · :q return**. Vim owns Tab, Escape, Ctrl+C, question mark and command editing while focused. Never send a Vim key to the agent. A tree click cannot replace a live editor with another file and discard an edit. Quit Vim to return to the same tree row and refresh its preview. A second `:q` exits Stargate.
 
 If embedding cannot meet the quality checks, use external Vim in the same terminal. In either case, block editing deleted or historical content, virtual patches, remote paths, binary files and unresolved links. Warn and defer when the agent is writing the file. Changes made independently in real Vim can still race an agent write. Stargate never saves on the editor's behalf. See [prototype checks](engineering.md#vim-integration).
+
+## GitHub access
+
+- `Alt+G` or `/sgg` opens the current branch’s PR directly. Keep it to one screen without repository or personal tabs.
+- Show the PR number and title, CI status, discussion count, unresolved thread count when known, approvals and merge conflicts. Use red for failed checks and green for passed checks. Keep CI to a summary. `gs` gives details about the comparison and reports missing data.
+- When GitHub confirms there is no open PR, show **No open PR for this branch** with `r` to refresh and `Esc` to return. Keep lookup errors distinct so an unavailable connection or missing access never looks like an empty result.
+- `Alt+R` or `/sgr` opens local Review, preserving its branch and checkpoint behaviour. Press `d` then `g` to select a remote comparison. Filter by title or author, enter a number, or paste a PR URL for the same repository.
+- Press `t` for GitHub discussion. Move with `j/k`, scroll long comments with `Ctrl+D/U`, and press `Enter` to visit an inline location. Press `c` to quote one item privately, including the matching code line when available. In the patch, `c` and `V` work as in local Review. `z` affects only local notes.
+- `R` opens private feedback. `P` shows the exact message. Send it to OpenCode explicitly from the summary with `Ctrl+Enter`, `:submit` or a click on Send. A PR on a different branch, commit or fork gets an analysis-only prompt. The agent retains its own permissions. Publishing feedback and requesting or approving changes on GitHub are deferred.
+- Both routes open the same PR diff in Review. Keep the PR identity and review state separate from local agent feedback. Opening a PR does not check out its branch, send anything to an agent or post to GitHub.
+- Check the PR head and base again before showing a comparison and before dispatch. Renew viewed marks for each revision. If a revision changes, preserve pending notes for inspection and block stale sends. Use the local Review completion rules while the agent is working. Remote patches never fall back to local files. An explicit send for a matching checkout takes a local checkpoint. Press `Alt+R` to verify the net changes, or `d` then `f` from the PR. See [Verify PR fixes](review.md#verify-pr-fixes).
+- Defer GitHub requests until the user chooses a GitHub action. Check that local Review works without GitHub credentials or connectivity and that the PR source is still available when the dashboard shortcut is disabled.

@@ -18,10 +18,11 @@ import {
   progress,
   toggleMark,
 } from "../../dist/review-feedback.js"
+import { pullFiles } from "../../dist/github.js"
 import { reports } from "../../dist/review-turn.js"
 import { compare, repository } from "../../dist/review.js"
-import { checkpoint, discard, snapshot } from "../../dist/review-store.js"
-import { feature } from "../support/review.js"
+import { checkpoint, discard, snapshot, verifyFixes } from "../../dist/review-store.js"
+import { feature, git } from "../support/review.js"
 const files = Array.from({ length: 1000 }, (_, i) => ({
   file: "src/lib" + (i % 10) + "/module-" + i + ".ts",
 }))
@@ -91,6 +92,23 @@ bench(
   (text) => assert.equal(text.split("\n\n").length, 28),
   5,
 )
+const githubFiles = files.map((f) => ({
+  filename: f.file,
+  additions: 1,
+  deletions: 1,
+  status: "modified",
+  patch: "@@ -1 +1 @@\n-old\n+new",
+}))
+bench(
+  "Prepare 1,000 GitHub patches",
+  () => pullFiles(githubFiles),
+  (items) => {
+    assert.equal(items.length, 1000)
+    assert.equal(items.at(-1).file, files.at(-1).file)
+    assert.match(items[0].patch, /\+new/)
+  },
+  10,
+)
 const message = b.notes.map((_, i) => "#" + (i + 1) + " addressed - Fix verified by tests").join("\n")
 bench(
   "Parse 25 agent reports",
@@ -132,6 +150,24 @@ try {
     await discard(storage, snap)
   }
   report("Snapshot + diff (2 dirty files)", times, 750)
+  const snap = await snapshot(storage, working, signal)
+  snap.local = reviewID(repo)
+  await git(root, "remote", "add", "origin", "https://github.com/acme/relay.git")
+  await git(root, "commit", "-qam", "Commit staged work")
+  await git(root, "add", ".")
+  await git(root, "commit", "-qm", "Include notes")
+  const fixes = { ...(await repository(root, signal)), fixes: { slug: "acme/relay", number: 42 } }
+  const saved = { ...emptyBook(reviewID(fixes)), snapshot: snap }
+  const verify = []
+  for (let i = 0; i < 6; i++) {
+    const start = performance.now()
+    await verifyFixes(fixes, saved, signal)
+    const delta = await compare(fixes, "since", "", signal, checkpoint(storage, snap))
+    if (i) verify.push(performance.now() - start)
+    assert.equal(delta.problem, undefined)
+    assert.equal(delta.files.length, 0)
+  }
+  report("Verify PR after two commits", verify, 400)
 } finally {
   await rm(dir, { recursive: true, force: true })
 }

@@ -5,6 +5,7 @@ import { LocalPanel } from "./explorer.js"
 const pluginID = "opencode-stargate"
 const explorer = "stargate.explorer"
 const review = "stargate.review"
+const github = "stargate.github"
 
 export default Plugin.define({
   id: pluginID,
@@ -15,7 +16,7 @@ export default Plugin.define({
       return route.type === "plugin" && route.id === pluginID && route.name === name
     }
     function open(name: string) {
-      if (router.current().type === "home" || onPage(explorer) || onPage(review)) {
+      if (router.current().type === "home" || onPage(explorer) || onPage(review) || onPage(github)) {
         router.navigate({ type: "plugin", name })
         return
       }
@@ -30,9 +31,11 @@ export default Plugin.define({
       }
       router.navigate(home)
     }
-    const remove = [explorer, review].flatMap((name) => {
-      const isReview = name === review
-      const switchView = () => open(isReview ? explorer : review)
+    const remove = [explorer, review, github].flatMap((name) => {
+      const isReview = name !== explorer
+      const isGitHub = name === github
+      const switchView = (to?: "github" | "review") =>
+        open(to === "github" ? github : to === "review" ? review : isReview ? explorer : review)
       const removePage = router.register({
         name,
         render: () => {
@@ -56,7 +59,13 @@ export default Plugin.define({
                 resize(this.width)
               }}
             >
-              <LocalPanel ctx={ctx} panel={page} review={isReview} switchView={switchView} />
+              <LocalPanel
+                ctx={ctx}
+                panel={page}
+                github={isGitHub}
+                review={isReview}
+                switchView={switchView}
+              />
             </box>
           )
         },
@@ -65,7 +74,7 @@ export default Plugin.define({
         append: "session.panel",
         render: (panel) => (
           <Show when={panel.name === name}>
-            <LocalPanel ctx={ctx} panel={panel} review={isReview} switchView={switchView} />
+            <LocalPanel ctx={ctx} panel={panel} github={isGitHub} review={isReview} switchView={switchView} />
           </Show>
         ),
       })
@@ -74,12 +83,16 @@ export default Plugin.define({
         priority: 25,
         commands: [
           {
-            id: isReview ? "stargate.review" : "stargate.explore",
-            title: isReview ? "Toggle Stargate Review" : "Toggle Stargate Explorer",
+            id: isReview ? name : "stargate.explore",
+            title: isGitHub
+              ? "Toggle Stargate GitHub"
+              : isReview
+                ? "Toggle Stargate Review"
+                : "Toggle Stargate Explorer",
             group: "Stargate",
             palette: true,
-            slash: { name: isReview ? "sgr" : "sge" },
-            bind: isReview ? "alt+r" : "alt+e",
+            slash: { name: isGitHub ? "sgg" : isReview ? "sgr" : "sge" },
+            bind: isGitHub ? "alt+g" : isReview ? "alt+r" : "alt+e",
             run: (_, event) => {
               if (event?.repeated) return
               if (onPage(name)) return closePage()

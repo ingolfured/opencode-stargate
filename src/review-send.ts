@@ -1,16 +1,22 @@
 import type { Context } from "@opencode/plugin/tui/context"
+import { remote, verifyPull } from "./github.js"
 import { compare, lastTurn, repository, type Repo, type Comparison } from "./review.js"
 import {
   digest,
   reviewID,
+  matchingCheckout,
+  localID,
   sourceID,
+  sinceSource,
+  pullSource,
   pending,
   requestText,
+  threads,
   type Book,
   type Attempt,
   type Note,
 } from "./review-feedback.js"
-import { checkpoint, discard, identity, snapshot, writeBook } from "./review-store.js"
+import { checkpoint, discard, identity, snapshot, writeBook, linkFixes, verifyFixes } from "./review-store.js"
 
 export type Destination = { session?: string; directory: string; active: () => boolean }
 export function targetReady(ctx: Context, d: Destination) {
@@ -42,11 +48,56 @@ export async function validateNotes(
   signal: AbortSignal,
 ) {
   const fresh = await repository(d.directory, signal)
+  if (repo.pull) {
+    const p = repo.pull
+    if (
+      reviewID(repo) !== b.review ||
+      fresh.head !== repo.head ||
+      fresh.branch !== repo.branch ||
+      fresh.root !== repo.root ||
+      (await remote(fresh, signal)) !== p.slug
+    )
+      throw Error("Checkout changed · refresh the review")
+    return new Set(
+      notes
+        .filter(
+          (n) =>
+            n.scope !== "github" ||
+            n.source !== pullSource(p) ||
+            (n.quote &&
+              !p.discussion.some(
+                (q) => q.id === n.quote!.id && q.body === n.quote!.body && q.author === n.quote!.author,
+              )),
+        )
+        .map((n) => n.id),
+    )
+  }
+  if (repo.fixes) {
+    fresh.fixes = repo.fixes
+    await verifyFixes(fresh, b, signal)
+  }
   if (reviewID(fresh) !== b.review || fresh.head !== repo.head)
     throw Error("Branch changed · refresh the review")
   const scopes = new Map<string, Comparison>()
   const stale = new Set<string>()
+  const history = repo.fixes ? threads(b) : undefined
   for (const n of notes) {
+    if (history && n.quote && !n.anchor) {
+      const parent = n.followup && b.notes.find((item) => item.id === n.followup)
+      const q = parent && history.roots.get(parent.id)?.quote
+      if (
+        !parent ||
+        !parent.sent ||
+        parent.file !== n.file ||
+        n.scope !== "since" ||
+        !q ||
+        q.id !== n.quote.id ||
+        q.body !== n.quote.body ||
+        n.source !== sinceSource(b.snapshot)
+      )
+        stale.add(n.id)
+      continue
+    }
     let s = scopes.get(n.source)
     if (!s) {
       s =
@@ -74,14 +125,23 @@ export async function settle(dir: string, b: Book, accepted: boolean, messageID?
         if (attempt.ids.includes(n.id)) {
           n.status = "sent"
           n.sent = attempt.id
+          if (attempt.analysis) n.analysis = true
         }
       book.run = { id: attempt.id, target: attempt.target, messageID, hash: digest(attempt.text) }
-      book.snapshot = attempt.snapshot
-      book.gap = attempt.reason
+      if (!attempt.analysis) {
+        book.snapshot = attempt.snapshot
+        book.gap = attempt.reason
+        delete book.link
+      }
     }
     delete book.attempt
   })
-  await discard(dir, accepted ? b.snapshot : attempt.snapshot).catch(() => {})
+  if (accepted && attempt.fixes && attempt.snapshot) {
+    // A failure updating the shortcut must never replay a delivered message.
+    // The PR still has the original receipt and can be opened via d f.
+    await linkFixes(dir, next, attempt.fixes).catch(() => {})
+  }
+  if (!attempt.analysis) await discard(dir, accepted ? b.snapshot : attempt.snapshot).catch(() => {})
   return next
 }
 export function foundReceipt(ctx: Context, a: Attempt) {
@@ -114,20 +174,33 @@ export async function sendReview(o: Options) {
     targetReady(ctx, dest)
   }
   check()
-  const notes = pending(book)
+  const notes = pending(book, repo)
   const attempt: Attempt = { id, text, target: dest.session ?? "", ids: notes.map((n) => n.id) }
-  const working = await compare(repo, "working", "", signal)
-  try {
-    attempt.snapshot = await snapshot(dir, working, signal)
-  } catch (e) {
-    signal.throwIfAborted()
-    const reason = e instanceof Error ? e.message : ""
-    if (!/^(No complete|More than 512|Sensitive,|Binary file|Snapshot exceeds)/.test(reason)) throw e
-    if (o.allowGap !== reason) {
-      o.warn(reason)
-      return
+  const local: Repo = {
+    root: repo.root,
+    head: repo.head,
+    branch: repo.branch,
+    remote: repo.remote,
+    defaultBase: repo.defaultBase,
+  }
+  if (repo.pull && !matchingCheckout(repo)) attempt.analysis = true
+  else {
+    const pr = repo.pull ?? repo.fixes
+    if (pr) attempt.fixes = { slug: pr.slug, number: pr.number }
+    const working = await compare(local, "working", "", signal)
+    try {
+      attempt.snapshot = await snapshot(dir, working, signal)
+      if (pr) attempt.snapshot.local = localID(local)
+    } catch (e) {
+      signal.throwIfAborted()
+      const reason = e instanceof Error ? e.message : ""
+      if (!/^(No complete|More than 512|Sensitive,|Binary file|Snapshot exceeds)/.test(reason)) throw e
+      if (o.allowGap !== reason) {
+        o.warn(reason)
+        return
+      }
+      attempt.reason = reason
     }
-    attempt.reason = reason
   }
   let locked: Book
   try {
@@ -165,6 +238,7 @@ export async function sendReview(o: Options) {
     const session = await ctx.client.session.get({ sessionID: target })
     if (session.id !== target || session.location.directory !== dest.directory)
       throw Error("Target session changed")
+    if (repo.pull) await verifyPull(repo.pull, signal)
     // Creating or resolving a session may take long enough for an agent or
     // a different terminal to update the checkout. Check again before dispatch.
     const invalid = await validateNotes(repo, dir, book, notes, ctx, dest, signal)
@@ -173,7 +247,7 @@ export async function sendReview(o: Options) {
       throw Error("Needs recheck")
     }
     if (attempt.snapshot) {
-      const delta = await compare(repo, "since", "", signal, checkpoint(dir, attempt.snapshot))
+      const delta = await compare(local, "since", "", signal, checkpoint(dir, attempt.snapshot))
       if (delta.problem || delta.files.length) throw Error("Files changed")
     }
     check()

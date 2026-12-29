@@ -81,7 +81,8 @@ import { hints, type Pane, type Picker } from "./help.js"
 export type Props = {
   ctx: Context
   panel: Pick<PanelInput, "width" | "focused" | "close"> & { readonly sessionID?: string }
-  switchView: () => void
+  github?: boolean
+  switchView: (to?: "github" | "review") => void
 }
 function locationFor(ctx: Context, sessionID?: string) {
   // Wait for OpenCode to resolve Home. Its launch default can differ after /cd.
@@ -94,7 +95,7 @@ const pending = new Set<string>()
 const origin = { row: 0, col: 0 }
 const isToggleKey = (e: KeyEvent, key = "e") =>
   e.name === key && (e.meta || e.option) && !e.ctrl && !e.shift && !e.super && !e.hyper
-export function LocalPanel({ ctx, panel, switchView, review }: Props & { review: boolean }) {
+export function LocalPanel({ ctx, panel, switchView, review, github }: Props & { review: boolean }) {
   const [base, ready] = createSignal("")
   const [status, report] = createSignal("Checking local directory…")
   let disposed = false
@@ -103,7 +104,11 @@ export function LocalPanel({ ctx, panel, switchView, review }: Props & { review:
     if (!panel.focused || base() || e.eventType === "release") return
     e.preventDefault()
     e.stopPropagation()
-    if (e.name === "escape" || e.name === "q" || (isToggleKey(e, review ? "r" : "e") && !e.repeated))
+    if (
+      e.name === "escape" ||
+      e.name === "q" ||
+      (isToggleKey(e, github ? "g" : review ? "r" : "e") && !e.repeated)
+    )
       panel.close()
   }
   ctx.renderer.keyInput.prependListener("keypress", close)
@@ -133,7 +138,14 @@ export function LocalPanel({ ctx, panel, switchView, review }: Props & { review:
     <Show when={base()} keyed fallback={<text>{" Stargate   " + status() + "   Esc Close"}</text>}>
       {(path) =>
         review ? (
-          <Review ctx={ctx} panel={panel} switchView={switchView} base={path} sessionDir={directory()!} />
+          <Review
+            github={github}
+            ctx={ctx}
+            panel={panel}
+            switchView={switchView}
+            base={path}
+            sessionDir={directory()!}
+          />
         ) : (
           <Workspace ctx={ctx} panel={panel} base={path} sessionDir={directory()!} switchView={switchView} />
         )
@@ -1269,8 +1281,9 @@ function Workspace({
       if (!e.repeated) leave()
       return
     }
-    if (isToggleKey(e, "r")) {
-      if (!e.repeated && !overlay() && !help() && mode() !== "prompt" && !busy()) switchView()
+    if (isToggleKey(e, "r") || isToggleKey(e, "g")) {
+      if (!e.repeated && !overlay() && !help() && mode() !== "prompt" && !busy())
+        switchView(e.name === "g" ? "github" : "review")
       return
     }
     const ch = character(e)

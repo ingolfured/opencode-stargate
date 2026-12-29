@@ -159,3 +159,10 @@ If history was rewritten and the old objects still exist, compare against them d
 | Permission denied, missing object or patch cap | Explain the missing content. Offer a scoped retry. Never infer “unchanged” |
 | Session closed or moved while composing | Park notes with the original review. Reconfirm destination before any later send |
 | No upstream or offline | Keep local browsing and available comparisons. Label cached information with age or show Unknown |
+
+## Verify PR fixes
+
+- Keep GitHub read-only. Sending from a matching non-fork branch and commit uses the same private working-tree snapshot and final pre-send checks as a local handoff. Reject a stale PR, changed checkout or changed files. Keep the last accepted checkpoint on rejection. For uncertain delivery, defer promotion until receipt confirmation. Analysis-only requests leave existing checkpoints intact.
+- The PR owns the checkpoint and threads. The worktree and branch keep a reference to the latest accepted PR checkpoint. Verify repository, branch, remote and ancestry before using it. A normal local handoff takes over as the default. The ordinary local review and PR keep their drafts, marks and snapshots separate.
+- Alt+G shows GitHub's published patch. Alt+R can reopen the linked PR fixes offline, including after restart. While the prompt is queued or running, keep the comparison hidden. Once the final reply arrives, compare the checkpoint tree with disk, including all commits and uncommitted changes. The diff records net changes by any writer. An interrupted prompt can leave partial changes. Preserve that warning.
+- Show the GitHub quote with the private note and agent report. Only highlight an old-side line if the original excerpt and coordinates match. A report of success still requires human verification. Open the summary to follow up on a discussion with no file changes. Resolve only the private thread. Repeat with a new checkpoint for each accepted fix request.

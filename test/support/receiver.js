@@ -2,11 +2,23 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import plugin from "../consumer/node_modules/opencode-stargate/dist/tui.js"
 
-// Only prompt delivery and its recorded turn are replaced. The router, composer,
+// Simulate prompt delivery, its recorded turn and optional GitHub data. The router, composer,
 // keyboard and session data are the real OpenCode host.
 export default {
   ...plugin,
   setup(ctx) {
+    const github = join(process.env.HOME, "github.json")
+    if (existsSync(github)) {
+      const original = globalThis.fetch
+      globalThis.fetch = async (url, init) => {
+        if (!String(url).startsWith("https://api.github.com/")) return original(url, init)
+        const path = new URL(url).pathname.replace(/^\/(?:repos\/acme\/relay\/)?/, "")
+        const data = JSON.parse(readFileSync(github, "utf8"))
+        appendFileSync(join(process.env.HOME, "github-calls"), (init.method ?? "GET") + " " + path + "\n")
+        return path in data ? Response.json(data[path]) : new Response(null, { status: 404 })
+      }
+    }
+    if (process.env.STARGATE_TEST_AGENT === "live") return plugin.setup(ctx)
     let count = 0
     const control = join(process.env.HOME, "reply.json")
     const turn = () => (existsSync(control) ? JSON.parse(readFileSync(control, "utf8")) : {})

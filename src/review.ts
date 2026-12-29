@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { version, clean, inside, label, readSource } from "./files.js"
 import { gitReader } from "./services.js"
 import type { Context } from "@opencode/plugin/tui/context"
+import type { Pull } from "./github.js"
 import type { Snapshot } from "./review-feedback.js"
 
 export const scopes = {
@@ -15,6 +16,7 @@ export const scopes = {
   staged: "Staged",
   turn: "Last turn",
   since: "Since last review",
+  github: "GitHub PR",
 } as const
 export type Scope = keyof typeof scopes
 export type Layout = "auto" | "split" | "unified"
@@ -36,7 +38,10 @@ export type Change = {
   untracked?: boolean
   patch?: string
 }
+export type PullRef = Pick<Pull, "slug" | "number">
 export type Repo = {
+  fixes?: PullRef
+  pull?: Pull
   root: string
   branch: string
   head: string
@@ -249,6 +254,7 @@ export async function compare(
   signal: AbortSignal,
   saved?: { snapshot: Snapshot; objects: string },
 ): Promise<Comparison> {
+  if (scope === "github" || repo.pull) throw Error("Choose a local comparison first")
   const { root, head } = repo
   const git = gitReader(root, signal)
   const base = selected || repo.defaultBase
@@ -379,6 +385,7 @@ export async function nativePatches(state: Comparison, client: Client, signal: A
     scope === "staged" ||
     scope === "since" ||
     scope === "turn" ||
+    scope === "github" ||
     !files.length ||
     files.length > 128 ||
     files.some((f) => special(f) || f.file.startsWith(":")) ||
@@ -426,6 +433,12 @@ export async function detail(
   const { scope, root, from, head } = state
   const why = special(row)
   if (why) return note(why)
+  if (scope === "github" && (full || !row.patch))
+    return note(
+      row.previous && !row.additions && !row.deletions
+        ? "Renamed without text changes"
+        : "GitHub patch unavailable · binary or limited preview",
+    )
   const git = gitReader(
     root,
     signal,
@@ -459,7 +472,11 @@ export async function detail(
     return note("No changed lines · empty file or metadata change")
   }
   const large = () =>
-    note(scope === "turn" ? "Large patch · preview limited" : "Large patch · f to read the file")
+    note(
+      scope === "turn" || scope === "github"
+        ? "Large patch · preview limited"
+        : "Large patch · f to read the file",
+    )
   if (row.additions + row.deletions > 3000) return large()
   let patch = row.patch
   if (!patch && scope !== "turn") {

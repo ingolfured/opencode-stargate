@@ -4,7 +4,7 @@
 
 Revision 1.1 · Local preview · OpenCode 2.6.7 baseline · MIT
 
-## Two entry points
+## Current entry points
 
 | | 1 · Explorer | 2 · Review |
 | --- | --- | --- |
@@ -17,7 +17,9 @@ Revision 1.1 · Local preview · OpenCode 2.6.7 baseline · MIT
 
 Both commands open fullscreen with tree focus. The requested view always wins over the last view used. The native transcript and regular sidebar return on exit. Feedback lives inside Review. No GitHub PR, push or third mode is required.
 
-**Reading guide.** [All 15 decisions](decisions.md) are recorded. The [keyboard guide](interaction.md) covers focus and search. The [review rules](review.md) define comparison endpoints and submission. The [engineering plan](engineering.md) lists host constraints, prototype gates and acceptance checks. Screens use fictional data and describe the intended experience.
+**Milestone 3 · Read-only GitHub preview.** `Alt+G` or `/sgg` opens the current branch’s pull request directly, with CI status first. Review also offers GitHub pull requests in its `d` source picker. Both routes use the same diff viewer. [Keyboard behaviour](interaction.md#github-access) covers how the two routes work together.
+
+**Reading guide.** [Design decisions](decisions.md) are recorded. The [keyboard guide](interaction.md) covers focus and search. The [review rules](review.md) define comparison endpoints and submission. The [engineering plan](engineering.md) lists host constraints, prototype gates and acceptance checks. Screens use fictional data and describe the intended experience.
 
 ## 1 · Explorer
 
@@ -143,7 +145,7 @@ The mockups use plain ASCII. Monochrome users still need all essential informati
 
 **Review is ready** when a clean multi-commit branch, dirty edits, partial submissions, agent replies across several commits and a new session all produce the correct review state. Confirm that a failed or ambiguous send never loses a note or silently sends twice.
 
-**Later, if useful:** pinned tabs, creating files, Git history, GitHub PR creation and human review threads, approvals, Slack announcements and browser-based diagrams. These ideas carry no implementation or publishing commitment. A custom Vim engine and a direct Neovim UI client are outside both milestones.
+**Later, if useful:** pinned tabs, creating files, Git history, GitHub PR creation, public review replies and approvals, Slack announcements and browser-based diagrams. These ideas carry no implementation or publishing commitment. A custom Vim engine and a direct Neovim UI client are outside both milestones.
 
 ## Optional final milestone · Rust performance evaluation
 
