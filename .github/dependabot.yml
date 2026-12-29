@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      opencode:
+        patterns:
+          - "@opencode/*"
+          - "@opentui/*"
+      compiler:
+        patterns:
+          - "@babel/*"
+          - "solid-js"
+          - "babel-preset-solid"
