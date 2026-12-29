@@ -132,13 +132,24 @@ export function Vim(props: {
     props.attach(term)
     // OpenTUI only paints a terminal's hardware cursor while it has focus.
     term.focus()
-    // Start as soon as the first layout gives us the actual terminal size.
-    const launch = () =>
+    // A frame already in progress can fire before this pane is laid out.
+    // Starting Vim at the placeholder size can strand it at "-- More --".
+    const renderer = props.ctx.renderer
+    let retried = false
+    const launch = () => {
+      if (closed) return
+      if (!retried && (term.width < 2 || term.height < 2)) {
+        retried = true
+        renderer.once("frame", launch)
+        renderer.requestRender()
+        return
+      }
       void start().catch(() => {
         if (!closed) props.done("Cannot start Vim · check PATH")
       })
-    props.ctx.renderer.once("frame", launch)
-    onCleanup(() => props.ctx.renderer.off("frame", launch))
+    }
+    renderer.once("frame", launch)
+    onCleanup(() => renderer.off("frame", launch))
   })
   onCleanup(() => {
     closed = true

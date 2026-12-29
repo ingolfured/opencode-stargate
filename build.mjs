@@ -8,6 +8,7 @@ for (const name of (await readdir("src")).sort()) {
   if (!/\.tsx?$/.test(name)) continue
   const { code } = await transformFileAsync("src/" + name, {
     babelrc: false,
+    comments: false,
     configFile: false,
     presets: [["solid", { moduleName: "@opentui/solid", generate: "universal" }], "@babel/preset-typescript"],
   })

@@ -73,10 +73,10 @@ import {
   openInDefaultApp,
   type GitState,
 } from "./services.js"
-import { fuzzy, matches, search, type PathCache, type Results } from "./search.js"
+import { fuzzy, matches, retainHit, search, type Hit, type PathCache, type Results } from "./search.js"
 import { Vim, type Edit } from "./vim.js"
 import { Review } from "./review-panel.js"
-import { hints, type Pane, type Picker } from "./help.js"
+import { fitHints, hints, type Pane, type Picker } from "./help.js"
 
 export type Props = {
   ctx: Context
@@ -267,6 +267,13 @@ function Workspace({
   const closeCommand = () => overlay() === "find" && slashFind() && query() === "sge"
   const [result, results] = createSignal<Results>({ items: [], status: "" })
   const [choice, choose] = createSignal(0)
+  let pinned: Hit | undefined
+  function moveResult(by: number) {
+    const hits = result().items
+    const index = clamp(choice() + by, 0, hits.length - 1)
+    if (overlay() === "file") pinned = hits[index]
+    choose(index)
+  }
   const [help, explain] = createSignal(false)
   const [page, turn] = createSignal(0)
   const [marks, setMarks] = createSignal(new Set<string>(), { equals: false })
@@ -1001,6 +1008,7 @@ function Workspace({
     const kind = overlay(),
       q = query(),
       root = tree.root()
+    pinned = undefined
     if (!kind || kind === "command") return
     if (!q) {
       results({ items: [], status: "Start typing to search" })
@@ -1050,7 +1058,23 @@ function Workspace({
       })
       return
     }
-    onCleanup(search(root, q, kind === "grep", tree.hidden(), results, paths))
+    onCleanup(
+      search(
+        root,
+        q,
+        kind === "grep",
+        tree.hidden(),
+        (page) => {
+          if (!pinned || kind !== "file") return results(page)
+          const stable = retainHit(page, pinned)
+          batch(() => {
+            results(stable.page)
+            choose(stable.index)
+          })
+        },
+        paths,
+      ),
+    )
   })
   function accept(readOnly = false) {
     const kind = overlay(),
@@ -1344,14 +1368,14 @@ function Workspace({
     if (overlay()) {
       const step = pageStep(key, maxHits())
       if (overlay() !== "command" && step) {
-        choose((i) => clamp(i + step, 0, result().items.length - 1))
+        moveResult(step)
         return
       }
       if (overlay() === "file" && key === "ctrl+t") {
         const hit = result().items[choice()]
         if (hit) {
           toggleMark(hit.path)
-          choose((i) => Math.min(i + 1, result().items.length - 1))
+          moveResult(1)
         }
         return
       }
@@ -1377,11 +1401,11 @@ function Workspace({
           break
         case "up":
         case "ctrl+p":
-          choose((i) => Math.max(0, i - 1))
+          moveResult(-1)
           break
         case "down":
         case "ctrl+n":
-          choose((i) => clamp(i + 1, 0, result().items.length - 1))
+          moveResult(1)
           break
         default:
           if (ch && !e.ctrl && !e.meta) {
@@ -1581,7 +1605,7 @@ function Workspace({
   const readerPath = () => (path() ? label(relative(tree.root(), path())) : "Preview")
   const directoryName = () => label(ctx.ui.format.path(tree.root()))
   const sessionHint = () => (tree.root() === base ? "" : "  ·  Agent " + label(ctx.ui.format.path(base)))
-  const footer = createMemo(() => {
+  const actions = createMemo(() => {
     if (help()) return ["↑↓ Scroll", "Ctrl+D/U Half page", "Esc Back"]
     if (edit()) return ["i Insert", "Esc Normal", ":q Tree", ":w Save", ":wq Save & quit"]
     if (overlay() === "command") return ["Enter Run", "Esc Cancel"]
@@ -1597,7 +1621,7 @@ function Workspace({
       if (!src()) return ["Shift+Tab Tree", "Tab Ask", "Esc Close"]
       return ["V Select", "yy Copy", "/ Find", "Enter Edit", ...markdown, "Tab Ask"]
     }
-    if (marks().size) return ["Tab Ask", "yy Copy", "dd Cut", "Del Wastebasket", "Esc Clear"]
+    if (marks().size) return ["Tab Ask", "Del Trash", "u Undo", "Esc Clear", "yy Copy", "dd Cut"]
     if (staged()) return ["pp Paste here", "Esc Cancel"]
     const editing = src() && tree.current()?.path === path() && !working()
     return [
@@ -1608,6 +1632,17 @@ function Workspace({
       "Ctrl+P Files",
       "Esc Close",
     ]
+  })
+  const footer = createMemo(() => {
+    const label = edit() ? "VIM" : kind().toUpperCase()
+    const right = edit()
+      ? ":help"
+      : help()
+        ? "Esc Back"
+        : mode() === "prompt" || overlay()
+          ? "F1 Help"
+          : "? Help"
+    return fitHints(actions(), panel.width - label.length - right.length - sequence().length - 9)
   })
   function Document(props: { file: Source; primary?: boolean }) {
     return (
@@ -2057,7 +2092,7 @@ function Workspace({
             backgroundColor={t().background.base}
             flexDirection={narrow() ? "column" : "row"}
             onMouseScroll={(e) => {
-              if (!help()) choose((i) => clamp(i + (wheel(e) > 0 ? 1 : -1), 0, result().items.length - 1))
+              if (!help()) moveResult(wheel(e) > 0 ? 1 : -1)
             }}
           >
             <box

@@ -90,7 +90,9 @@ export function reviewNotes(p: Input) {
   let restoreDraft = "",
     pendingRefresh = false
   const rows = () => Math.max(1, Math.min(10, p.height() - 15))
-  const list = createMemo(() => book().notes.filter((n) => inView(n, p.state())))
+  const history = createMemo(() => threads(book()))
+  const visibleNote = (n: Note) => inView(n, p.state(), history())
+  const list = createMemo(() => book().notes.filter(visibleNote))
   const selected = () => list()[choice()]
   const first = () => clamp(choice() - rows() + 1, 0, list().length - rows())
   const saved = createMemo(() => pending(book(), p.state()))
@@ -102,11 +104,10 @@ export function reviewNotes(p: Input) {
       : { viewed: new Set<string>(), skipped: new Set<string>(), todo: [] as string[] },
   )
   const refs = createMemo(() => numbers(book()))
-  const history = createMemo(() => threads(book()))
   const origin = (n: Note) => history().roots.get(n.id) ?? n
   const latest = (n: Note) => history().latest.get(origin(n)) ?? n
   const earlier = (n: Note) => n.sent && latest(n) !== n
-  const sent = createMemo(() => [...history().latest.values()].filter((n) => inView(n, p.state())))
+  const sent = createMemo(() => [...history().latest.values()].filter(visibleNote))
   const addressed = createMemo(() => sent().filter((n) => n.status === "addressed").length)
   const resolved = createMemo(() => sent().filter((n) => n.status === "resolved").length)
   const notes = createMemo(() => (p.state() ? noteFiles(p.state()!, book()) : new Map<string, Note[]>()))
@@ -311,7 +312,12 @@ export function reviewNotes(p: Input) {
     if (unsent) return start(unsent)
     if (parent.quote && p.state()?.pull) {
       const q = p.state()?.pull?.discussion.find((q) => q.id === parent.quote!.id)
-      if (!q) return report("GitHub comment unavailable")
+      if (!q)
+        return report(
+          p.state()?.pull?.loadingDiscussion
+            ? "Loading discussion… · try again shortly"
+            : "GitHub comment unavailable",
+        )
       return quote(q, parent.id)
     }
     if (!fromList) return comment(false, parent)
@@ -419,26 +425,45 @@ export function reviewNotes(p: Input) {
     if (book().attempt && foundReceipt(ctx, book().attempt!))
       report("Matching message found · :accepted to confirm")
   }
+  let preparing: AbortController | undefined
   function submit() {
     const s = p.state()
     if (!s || open() !== "review" || busy()) return
-    void task("Checking and sending…", async () => {
-      const target = await sendReview({
-        ctx,
-        dest,
-        repo: s,
-        dir: path(),
-        book: book(),
-        id: token(),
-        signal,
-        update: setBook,
-        recheck: flag,
-        warn,
-        allowGap: warning(),
-      })
-      if (!target || !dest.active()) return
-      if (session) panel.close()
-      else ctx.ui.router.navigate({ type: "session", sessionID: target })
+    void task("Checking review… · Esc Cancel", async () => {
+      const job = (preparing = new AbortController())
+      try {
+        const target = await sendReview({
+          ctx,
+          dest,
+          repo: s,
+          dir: path(),
+          book: book(),
+          id: token(),
+          signal: AbortSignal.any([signal, job.signal]),
+          progress: (n, total) =>
+            work(
+              n === total
+                ? "Checking review… · Esc Cancel"
+                : "Saving checkpoint " + n + "/" + total + " · Esc Cancel",
+            ),
+          dispatch: () => {
+            preparing = undefined
+            work("Sending… · waiting for confirmation")
+          },
+          update: setBook,
+          recheck: flag,
+          warn,
+          allowGap: warning(),
+        })
+        if (!target || !dest.active()) return
+        if (session) panel.close()
+        else ctx.ui.router.navigate({ type: "session", sessionID: target })
+      } catch (e) {
+        if (!job.signal.aborted) throw e
+        report("Send cancelled · comments kept")
+      } finally {
+        preparing = undefined
+      }
     })
   }
   function recover(accepted: boolean) {
@@ -450,6 +475,10 @@ export function reviewNotes(p: Input) {
     })
   }
   function alter(n: Note, action: string) {
+    if (action === "z" && earlier(n) && n.status !== "resolved") {
+      choose(list().indexOf(latest(n)))
+      return report("Check the latest reply · z to resolve")
+    }
     void task("Updating…", async () => {
       await save((b) => {
         const item = b.notes.find((note) => note.id === n.id)!
@@ -464,9 +493,21 @@ export function reviewNotes(p: Input) {
     setOpen("help")
   }
   function key(e: KeyEvent) {
-    if (busy()) return
     const k = keyName(e)
     const escape = k === "escape" || k === "ctrl+c"
+    if (busy()) {
+      if (escape && preparing) {
+        preparing.abort()
+        work("Cancelling…")
+      }
+      if (k === "?" || k === "f1")
+        report(
+          preparing
+            ? "Esc cancels preparation and keeps your comments"
+            : "Wait for confirmation before retrying",
+        )
+      return
+    }
     if (open() === "help") {
       if (escape || k === "f1" || k === "?") setOpen(back)
       return
@@ -557,7 +598,8 @@ export function reviewNotes(p: Input) {
               <b>
                 {ref(n()) +
                   "  " +
-                  (n().status === "addressed" ? "Addressed · verify" : n().reply ? "Open" : "Sent · verify")}
+                  (n().status === "addressed" ? "Addressed · verify" : n().reply ? "Open" : "Sent · verify") +
+                  (n().analysis ? " · Analysis only" : "")}
               </b>
               <span style={{ fg: muted() }}>
                 {visible().length > 1
@@ -791,7 +833,7 @@ export function reviewNotes(p: Input) {
             <text fg={muted()} truncate>
               Enter Visit · t Thread · c Reply · z Resolve · P Preview · ? Help
             </text>
-            <Show when={saved().length && !book().attempt}>
+            <Show when={saved().length && !book().attempt && !busy()}>
               <text fg={accent2()} onMouseDown={() => submit()}>
                 <b>{session ? "Ctrl+Enter Send to agent" : "Ctrl+Enter Send to new session"}</b>
                 {"   or :submit"}
@@ -824,7 +866,7 @@ export function reviewNotes(p: Input) {
           </Show>
           <Show when={busy() || error() || stale()}>
             <text fg={error() ? theme().diff.text.removed : accent2()}>
-              {busy() || error() || "Workspace updated · will recheck"}
+              {error() || busy() || "Workspace updated · will recheck"}
             </text>
           </Show>
         </box>

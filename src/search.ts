@@ -5,6 +5,14 @@ import { inside, label, type Point } from "./files.js"
 
 export type Hit = Point & { path: string; detail: string; score: number }
 export type Results = { items: Hit[]; status: string }
+// Once the user navigates, preserve their path across incremental rankings.
+// Keep one slot for it if a later batch pushes it beyond the top 500.
+export function retainHit(page: Results, pinned: Hit) {
+  const index = page.items.findIndex((hit) => hit.path === pinned.path)
+  if (index >= 0) return { page, index }
+  const items = [...page.items.slice(0, 499), pinned]
+  return { page: { ...page, items }, index: items.length - 1 }
+}
 export function fuzzy(query: string, name: string) {
   const text = name.toLowerCase()
   let prev = -1,
@@ -168,7 +176,9 @@ function filenames(
     if (!stopped)
       emit(
         limited
-          ? "Limit reached · refine query"
+          ? seen >= 200000
+            ? "200k cap · Esc, C on dir"
+            : "Incomplete · check paths"
           : found
             ? (found > 500 ? "Top 500 of " : "") + found + (found === 1 ? " result" : " results")
             : "No matches",

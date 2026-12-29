@@ -1,7 +1,8 @@
-import { github, openPulls, pullNumber, type Discussion } from "./github.js"
+import { github, openPulls, pullChoices, pullNumber, type Discussion, type Pull } from "./github.js"
+import { fitHints } from "./help.js"
 import { finishRun, type Wait } from "./review-turn.js"
 import { reviewNotes } from "./review-notes.js"
-import { sourceLines, type Note, type SourceLine } from "./review-feedback.js"
+import { activeFixes, localID, sourceLines, type Note, type SourceLine } from "./review-feedback.js"
 import { checkpoint, directory, verifyFixes } from "./review-store.js"
 import {
   type CodeRenderable,
@@ -119,6 +120,7 @@ export function Review({
   const [prefs, save] = ctx.storage.store("review-v1", {
     initial: {
       bases: {} as Record<string, string>,
+      sources: {} as Record<string, Scope>,
       positions: {} as Record<string, string>,
       layout: "auto" as Layout,
     },
@@ -128,7 +130,19 @@ export function Review({
   const [state, setState] = createSignal<Comparison>()
   const [scope, setScope] = createSignal<Scope>(startGithub ? "github" : "branch")
   const remoteView = () => scope() === "github"
-  const pull = () => state()?.pull
+  // A delayed CI result must never remount the active diff, reset the cursor,
+  // or attach to another PR after a switch.
+  const [extra, setExtra] = createSignal<{ original: Pull; updated: Pull }>()
+  const pull = createMemo(() => {
+    const p = state()?.pull,
+      metadata = extra()
+    return metadata && metadata.original === p ? metadata.updated : p
+  })
+  const reviewState = createMemo(() => {
+    const s = state()
+    return s?.pull ? { ...s, pull: pull() } : s
+  })
+  const [branchNotes, setBranchNotes] = createSignal(0)
   let pullID: number | undefined
   let requestedFixes: PullRef | undefined
   const [linked, setLinked] = createSignal<PullRef>()
@@ -151,6 +165,32 @@ export function Review({
   const [collapsed, fold] = createSignal(new Set<string>())
   const [hunk, jump] = createSignal(0)
   const [menu, openMenu] = createSignal<Menu>()
+  const [menuHelp, setMenuHelp] = createSignal(false)
+  const refreshingPR = () => remoteView() && loading() && !!state()?.pull
+  const shortcuts: Record<Menu, string[]> = {
+    discussion: [
+      "j/k  Choose a discussion",
+      "Ctrl+D/U  Scroll the selected reply",
+      "Enter  Jump to the code",
+      "c  Quote privately for the agent",
+    ],
+    pull: [
+      "Type a title, author, #number or URL",
+      "↑↓  Select a PR · Enter opens the row",
+      "Ctrl+W  Clear filter",
+    ],
+    files: ["Type a path to filter changes", "↑↓  Choose a file · Enter opens it", "Ctrl+W  Clear filter"],
+    source: ["↑↓  Choose source · Enter applies it", "g  GitHub PR · f  Local PR fixes"],
+    base: ["Type to filter branches", "↑↓  Choose a base · Enter applies it"],
+    command: [
+      ":q  Close Review",
+      ":scope  Choose source",
+      ":review  Review comments",
+      ":layout auto  Reset layout",
+    ],
+    summary: ["j/k  Scroll Git summary", "Esc  Return to Review"],
+    help: [],
+  }
   const [choice, choose] = createSignal(0)
   const [query, type] = createSignal("")
   const [refs, setRefs] = createSignal<string[]>([])
@@ -269,7 +309,7 @@ export function Review({
     switchView,
     sessionDir,
     height,
-    state,
+    state: reviewState,
     change,
     preview,
     reading,
@@ -466,10 +506,11 @@ export function Review({
         }
         fetchJob?.abort()
         setFetchNote("")
-        setState(undefined)
         if (repo()?.root !== info.root) setOverride(prefs.bases[info.root] ?? "")
         setRepo(info)
-        remoteState = await github(info, pullID, signal)
+        remoteState = await github(info, pullID, signal, (original, updated) => {
+          if (!signal.aborted) setExtra({ original, updated })
+        })
         if (signal.aborted) return
         info = remoteState
       }
@@ -482,6 +523,7 @@ export function Review({
         setLinked(saved.snapshot?.local ? { slug, number } : undefined)
       } else {
         setLinked(saved.link)
+        setBranchNotes(saved.notes.filter((n) => n.status === "draft" || n.status === "pending").length)
         // Local Review follows the most recent PR handoff only on entry.
         // An explicit d → All / Since last review still uses the branch book.
         if (entering) {
@@ -490,9 +532,23 @@ export function Review({
         }
         if (mode === "since" && requestedFixes) {
           setLinked(requestedFixes)
-          info.fixes = requestedFixes
-          saved = await feedback.restore(info)
+          const fixes = { ...info, fixes: requestedFixes }
+          const pr = await feedback.restore(fixes)
           if (signal.aborted || feedback.defer()) return
+          if (entering && !activeFixes(pr)) {
+            requestedFixes = undefined
+            const preferred = prefs.sources?.[localID(info)]
+            mode =
+              preferred &&
+              preferred !== "github" &&
+              (preferred !== "since" || saved.snapshot) &&
+              (preferred !== "turn" || session)
+                ? preferred
+                : "branch"
+          } else {
+            info = fixes
+            saved = pr
+          }
         }
       }
       watching = saved.run && !saved.run.outcome ? saved.run.target : undefined
@@ -519,6 +575,7 @@ export function Review({
         setState(undefined)
       }
       setRepo(info)
+      if (!info.fixes && fetchNote() === "Local only") setFetchNote("Local refs")
       if (info.fixes) {
         setFetchNote("Local only")
         await verifyFixes(info, saved, signal)
@@ -722,6 +779,7 @@ export function Review({
     setLayout(view() === "split" ? "unified" : "split")
   }
   function dialog(kind?: Menu) {
+    setMenuHelp(false)
     seq("")
     type("")
     say("")
@@ -733,7 +791,7 @@ export function Review({
   const summary = createMemo(() => {
     const s = state()
     if (!s) return [error() || "Reading repository…"]
-    const p = s.pull
+    const p = pull()
     if (p)
       return [
         title(),
@@ -785,9 +843,7 @@ export function Review({
         label(c.body.slice(0, 100)),
     ),
   )
-  const prItems = createMemo(
-    () => picker()?.items.filter((i) => i.toLowerCase().includes(query().trim().toLowerCase())) ?? [],
-  )
+  const prItems = createMemo(() => pullChoices(query(), picker()?.items ?? [], picker()?.slug))
   const remoteHelp = [
     "d then g        Choose another PR · #number or URL",
     "t               Read GitHub discussion · c quote privately",
@@ -870,6 +926,14 @@ export function Review({
     if (discussionScroll && !discussionScroll.isDestroyed) discussionScroll.scrollTo(0)
   })
   function changeSource(next: Scope, id?: number, fixes?: PullRef) {
+    const here = repo()
+    if (here && !fixes && next !== "github") {
+      const branch = localID(here)
+      void save((p) => {
+        p.sources ??= {}
+        p.sources[branch] = next
+      }).catch(() => notice("Could not remember review source"))
+    }
     requestedFixes = fixes
     if (fixes) fetchJob?.abort()
     remember()
@@ -891,8 +955,10 @@ export function Review({
       const cmd = query().trim()
       dialog()
       if (cmd === "q" || cmd === (remoteView() ? "sgg" : "sgr")) panel.close()
-      else if (cmd === "review") feedback.summary()
-      else if (cmd === "scope") dialog("source")
+      else if (cmd === "review") {
+        if (refreshingPR()) return notice("Refreshing GitHub · wait for updated files")
+        feedback.summary()
+      } else if (cmd === "scope") dialog("source")
       else if (cmd === "layout auto") setLayout("auto")
       else notice(":q   :scope   :review   :layout auto")
       return
@@ -904,8 +970,8 @@ export function Review({
       let id
       try {
         id =
-          pullNumber(query().trim(), page?.slug ?? "") ??
-          pullNumber(value?.split(" ")[0] ?? "", page?.slug ?? "")
+          pullNumber(value?.split(" ")[0] ?? "", page?.slug ?? "") ??
+          pullNumber(query().trim(), page?.slug ?? "")
       } catch (e) {
         return notice(problem(e))
       }
@@ -944,6 +1010,13 @@ export function Review({
     dialog()
   }
   function modalKey(e: KeyEvent, key: string) {
+    const input = menu() === "pull" || menu() === "base" || menu() === "files" || menu() === "command"
+    const helpKey = key === "f1" || (key === "?" && !input)
+    if (menuHelp()) {
+      if (helpKey || key === "escape" || key === "ctrl+c" || key === "?") setMenuHelp(false)
+      return
+    }
+    if (helpKey) return menu() === "help" ? dialog() : setMenuHelp(true)
     if (menu() === "source" && key === "f" && linked()) return accept(sourceItems.length)
     if (menu() === "source" && key === "g") return dialog("pull")
     if (menu() === "discussion" && details()) {
@@ -957,8 +1030,7 @@ export function Review({
           (key === "ctrl+d" ? 1 : -1) * Math.max(1, Math.floor(discussionScroll.height / 2)),
         )
     }
-    const input = menu() === "pull" || menu() === "base" || menu() === "files" || menu() === "command"
-    if (key === "escape" || key === "ctrl+c" || (!input && key === "?") || key === "f1") return dialog()
+    if (key === "escape" || key === "ctrl+c") return dialog()
     if (key === "return") {
       if (!e.repeated) accept(choice())
       return
@@ -1002,6 +1074,8 @@ export function Review({
     }
     if (locked()) return feedback.key(e)
     if (menu()) return modalKey(e, key)
+    if (refreshingPR() && ["R", "m", "s", "c", "C", "z", "V", "t"].includes(key))
+      return notice("Refreshing GitHub · wait for updated files")
     if (visual() !== undefined) {
       if (["ctrl+c", "escape", "V"].includes(key)) {
         selectFrom(undefined)
@@ -1111,7 +1185,7 @@ export function Review({
     if (!panel.focused) return
     e.preventDefault()
     e.stopPropagation()
-    if (waiting()) return
+    if (waiting() || menuHelp()) return
     if (locked()) return feedback.paste(new TextDecoder().decode(e.bytes))
     if (["files", "base", "command", "pull"].includes(menu() ?? "")) {
       type((q) => (q + label(new TextDecoder().decode(e.bytes))).slice(0, 256))
@@ -1146,7 +1220,8 @@ export function Review({
   const statusColor = (status?: string) =>
     status === "D" ? red() : status === "A" ? green() : theme().syntax.number
   const footer = () => {
-    if (menu() === "pull") return "↑↓ Choose open PR  Enter Read  #number or URL for any PR"
+    if (menuHelp()) return "Esc Back"
+    if (menu() === "pull") return "↑↓ Choose PR  Enter Read"
     if (menu() === "source") return "↑↓ Move  Enter Choose  g GitHub PR" + (linked() ? "  f Local fixes" : "")
     if (menu() === "discussion") return "j/k Move  Ctrl+D/U Scroll  c Quote privately  Enter Jump"
     if (menu() === "help" || menu() === "summary") return "↑↓ Scroll"
@@ -1281,7 +1356,15 @@ export function Review({
           </text>
         </box>
         <Show when={panel.width > 78}>
-          <text fg={muted()}>{loading() ? "Comparing…" : remoteView() ? "Read only" : fetchNote()}</text>
+          <text fg={muted()}>
+            {refreshingPR()
+              ? "Refreshing…"
+              : loading()
+                ? "Comparing…"
+                : remoteView()
+                  ? "Read only"
+                  : fetchNote()}
+          </text>
         </Show>
       </box>
       <Show when={pull()}>
@@ -1293,7 +1376,7 @@ export function Review({
             flexDirection="row"
             gap={2}
             onMouseDown={() => {
-              if (!locked() && !menu()) dialog("discussion")
+              if (!locked() && !menu() && !refreshingPR()) dialog("discussion")
             }}
           >
             <text flexShrink={0} fg={p().ci === "failed" ? red() : p().ci === "passed" ? green() : muted()}>
@@ -1301,7 +1384,7 @@ export function Review({
             </text>
             <text flexShrink={0} fg={accent()}>
               {(narrow() ? "t " : "t Discussion ") +
-                discussion().length +
+                (p().loadingDiscussion ? "…" : discussion().length) +
                 (p().unresolved !== undefined ? " · " + p().unresolved + " open" : "")}
             </text>
             <box flexGrow={1} minWidth={0}>
@@ -1385,7 +1468,7 @@ export function Review({
                         }
                         onMouseDown={(e) => {
                           e.stopPropagation()
-                          if (!locked()) feedback.summary()
+                          if (!locked() && !refreshingPR()) feedback.summary()
                         }}
                       >
                         ●
@@ -1477,7 +1560,7 @@ export function Review({
             fg={accent()}
             onMouseDown={(e) => {
               e.stopPropagation()
-              if (!locked() && !menu()) feedback.summary()
+              if (!locked() && !menu() && !refreshingPR()) feedback.summary()
             }}
           >
             {feedback.counter()}
@@ -1486,7 +1569,10 @@ export function Review({
           <text fg={red()}>{"−" + totals()[1]}</text>
           <box flexGrow={1} minWidth={0}>
             <text truncate fg={muted()}>
-              {(state()?.staged ? state()!.staged + " staged · " : "") +
+              {(state()?.fixes && branchNotes()
+                ? "d All · " + branchNotes() + (branchNotes() === 1 ? " branch note  " : " branch notes  ")
+                : "") +
+                (state()?.staged ? state()!.staged + " staged · " : "") +
                 (state()?.behind === undefined
                   ? ""
                   : state()!.ahead +
@@ -1506,7 +1592,7 @@ export function Review({
         </Show>
         <Show when={!state() || state()?.problem}>
           <text truncate fg={muted()}>
-            {error() || state()?.problem || "Reading Git worktree…"}
+            {error() || state()?.problem || (remoteView() ? "Reading GitHub PR…" : "Reading Git worktree…")}
           </text>
         </Show>
       </box>
@@ -1516,21 +1602,47 @@ export function Review({
         </text>
         <box flexGrow={1} minWidth={0}>
           <text truncate fg={muted()}>
-            {feedback.busy() || hint() || footer()}
+            {feedback.busy() ||
+              hint() ||
+              (refreshingPR() && !menu()
+                ? "Refreshing GitHub…  Esc Close"
+                : fitHints(
+                    footer().split("  "),
+                    panel.width - (menu() && menu() !== "help" && !menuHelp() ? 32 : 23) - sequence().length,
+                  ).join("  "))}
           </text>
         </box>
         <text fg={accent()}>{sequence()}</text>
         <text
           fg={accent()}
           onMouseDown={() => {
-            if (!locked()) dialog(menu() ? undefined : "help")
+            if (menuHelp()) setMenuHelp(false)
+            else if (!locked()) dialog(menu() ? undefined : "help")
           }}
         >
-          {menu() ? "Esc Back" : "? Help"}
+          {menu() ? (menuHelp() || menu() === "help" ? "Esc Back" : "F1 Help  Esc Back") : "? Help"}
         </text>
       </box>
       <feedback.Overlay />
-      <Show when={menu()}>
+      <Show when={menu() && menuHelp()}>
+        <box
+          position="absolute"
+          left="5%"
+          width="90%"
+          top={2}
+          paddingX={1}
+          border
+          borderColor={accent()}
+          backgroundColor={surface()}
+        >
+          <text fg={accent()}>
+            <b>Review shortcuts · {menu()}</b>
+          </text>
+          <For each={shortcuts[menu()!]}>{(line) => <text fg={theme().text.base}>{line}</text>}</For>
+          <text fg={muted()}>Esc Back</text>
+        </box>
+      </Show>
+      <Show when={menu() && !menuHelp()}>
         <box
           position="absolute"
           left="5%"
@@ -1588,12 +1700,16 @@ export function Review({
           </Index>
           <Show when={menu() === "discussion"}>
             <scrollbox ref={(el) => (discussionScroll = el)} height={Math.max(2, rows() - maxItems() - 5)}>
-              <text fg={theme().text.base}>{details()?.body ?? "No discussion available"}</text>
+              <text fg={theme().text.base}>
+                {details()?.body ??
+                  (pull()?.loadingDiscussion ? "Loading discussion…" : "No discussion available")}
+              </text>
             </scrollbox>
           </Show>
           <text fg={muted()}>
             {(items().length > maxItems() ? choice() + 1 + "/" + items().length + "   " : "") +
-              "↑↓ Scroll   Esc Back"}
+              "↑↓ Scroll   Esc Back" +
+              (menu() !== "help" ? "   F1 Help" : "")}
           </text>
         </box>
       </Show>

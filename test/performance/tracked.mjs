@@ -35,7 +35,7 @@ async function setup(box) {
   // Only count the plugin's command signature. Exclude native OpenCode git activity.
   await writeFile(
     join(box.home, "bin", "git"),
-    '#!/bin/sh\nPATH="${PATH#*:}"\ncase "$*" in "-c core.fsmonitor=false -c core.hooksPath=/dev/null "*) echo "$*" >> "$HOME/stargate-git";; esac\nexec git "$@"\n',
+    '#!/bin/sh\nPATH="${PATH#*:}"\ncase "$*" in "--literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null "*) echo "$*" >> "$HOME/stargate-git";; esac\nexec git "$@"\n',
     { mode: 0o755 },
   )
   await writeFile(join(box.home, "stargate-git"), "")
@@ -52,6 +52,7 @@ await sandbox(async (ui, box) => {
     await follow(ui, (s) => s.includes("Fetched"))
     const done = performance.now() - t
     const commands = (await calls()).slice(before)
+    if (!commands.some((line) => line.includes(" status "))) throw Error("Missed Git status · check observer")
     const close = await action(ui, esc, chat)
     record("tracked", i, {
       first,

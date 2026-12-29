@@ -158,6 +158,12 @@ for (const external of [false, true])
     (external ? "same-terminal" : "embedded") + " Vim owns Ctrl+C, saves, and returns to the tree",
     async (t) => {
       const box = await fixture(t, { external })
+      if (!external)
+        await writeFile(
+          join(box.home, "bin", "vim"),
+          '#!/bin/sh\nPATH="$' + '{PATH#*:}"\nstty size > "$HOME/vim-size"\nexec vim "$@"\n',
+          { mode: 0o755 },
+        )
       const ui = await terminal(t, box)
       await openSource(ui)
       await ui.press("3j", /4:1\/124/)
@@ -166,6 +172,10 @@ for (const external of [false, true])
         (s) => s.includes("Stargate") && (external ? !s.includes("STARGATE") : s.includes("VIM")),
       )
       await ui.until((s) => s.includes("greet(name: string)") && !s.includes("typescript  4:1"))
+      if (!external) {
+        const [rows, cols] = (await box.read("vim-size")).trim().split(/\s+/).map(Number)
+        assert.ok(rows > 3 && cols > 10, "Vim should start with the laid out pane size")
+      }
       await ui.press("iSaved ", /Saved \/\/ Stargate/)
       await ui.until(/-- INSERT --/)
       await ui.press(ctrlC, (s) => !s.includes("-- INSERT --"))
@@ -646,4 +656,43 @@ test("narrow fuzzy preview shows syntax, cancels stale results and leaves the tr
   await ui.press(esc, tree)
   assert.doesNotMatch(ui.screen(), /greet.ts|def helper/)
   await ui.press(esc, chat)
+})
+
+test("a delayed page of better matches keeps the chosen file for Tab", async (t) => {
+  const box = await fixture(t, { startHome: true })
+  await writeFile(
+    join(box.home, "bin", "rg"),
+    [
+      "#!/usr/bin/env node",
+      "const fs = require('node:fs')",
+      "for(let i=0;i<512;i++)process.stdout.write('./longlong-document'+String(i).padStart(4,'0')+'.ts\\0')",
+      "const timer=setInterval(()=>{",
+      "  if(!fs.existsSync(process.env.HOME+'/continue'))return",
+      "  clearInterval(timer)",
+      "  for(let i=0;i<510;i++)process.stdout.write('./doc'+i+'.ts\\0')",
+      "},20)",
+      "setTimeout(()=>process.exit(1),12000).unref()",
+    ].join("\n"),
+    { mode: 0o755 },
+  )
+  await writeFile(join(box.root, "longlong-document0001.ts"), "export const earlier = 1\n")
+  const ui = await terminal(t, box, 78, 17)
+  await ui.press(altE, /TREE/)
+  await ui.press(ctrlP, /Start typing/)
+  await ui.press("doc", /document0001/)
+  await ui.press("\x1b[B", /earlier = 1/)
+  await writeFile(join(box.home, "continue"), "")
+  await ui.until(/Top 500/)
+  assert.match(ui.screen(), /earlier = 1/)
+  await ui.press(tab, reader)
+  assert.match(ui.screen(), /longlong-document0001\.ts/)
+  assert.match(ui.screen(), /earlier = 1/)
+})
+
+test("a narrow tree never drops the action after Del or shows half a shortcut", async (t) => {
+  const box = await fixture(t, { startHome: true })
+  const ui = await terminal(t, box, 56, 16)
+  await ui.press(altE, /TREE/)
+  await ui.press(" ", /Del Trash/)
+  assert.match(ui.screen(), /TREE\s+Tab Ask\s+Del Trash\s+u Undo\s+\? Help/)
 })

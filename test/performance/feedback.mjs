@@ -2,7 +2,7 @@
 // discard warm-up, and assert correctness in every sample outside the timer.
 import assert from "node:assert/strict"
 import { performance } from "node:perf_hooks"
-import { mkdtemp, rm, mkdir, realpath } from "node:fs/promises"
+import { mkdtemp, rm, mkdir, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -168,6 +168,25 @@ try {
     assert.equal(delta.files.length, 0)
   }
   report("Verify PR after two commits", verify, 400)
+
+  // Cross two batch boundaries and include a final single-file group.
+  for (let i = 0; i < 65; i++)
+    await writeFile(join(root, "file " + i + ".ts"), "export const value = " + i + "\n")
+  const dirty = await compare(fixes, "working", "", signal)
+  assert.equal(dirty.files.length, 65)
+  const elapsed = []
+  for (let i = 0; i < 6; i++) {
+    const batches = []
+    const start = performance.now()
+    const group = await snapshot(storage, dirty, signal, (n) => batches.push(n))
+    if (i) elapsed.push(performance.now() - start)
+    assert.deepEqual(batches, [32, 64, 65])
+    const delta = await compare(fixes, "since", "", signal, checkpoint(storage, group))
+    assert.equal(delta.problem, undefined)
+    assert.equal(delta.files.length, 0)
+    await discard(storage, group)
+  }
+  report("Checkpoint (65 dirty files)", elapsed, 750)
 } finally {
   await rm(dir, { recursive: true, force: true })
 }

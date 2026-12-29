@@ -1,6 +1,16 @@
 export type Pane = "tree" | "reader" | "prompt"
 export type Picker = "file" | "grep" | "find" | "command"
 type Hint = [string, string]
+export function fitHints(actions: string[], width: number) {
+  const visible: string[] = []
+  for (const action of actions) {
+    const length = Array.from(action).length + (visible.length ? 3 : 0)
+    if (length > width) break
+    visible.push(action)
+    width -= length
+  }
+  return visible
+}
 const paging: Hint = ["Ctrl+D / Ctrl+U", "Half page down / up"]
 const pdf: Hint = ["← → / Wheel on PDF", "Previous / next PDF page"]
 const common: Hint[] = [
@@ -110,6 +120,7 @@ export function hints(state: keyof typeof keys): Hint[] {
         ? ([
             pdf,
             ["Ctrl+T", "Toggle mark and step down"],
+            ["200k path cap", "Esc, then C on a folder to narrow the root"],
             ["Tab", "Read preview or ask about marked paths"],
           ] as Hint[])
         : []),

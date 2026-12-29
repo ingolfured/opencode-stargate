@@ -252,6 +252,14 @@ test("a private handoff refuses stale notes and a changed checkout or PR, keepin
   assert.equal(book.attempt, undefined)
   assert.equal(book.notes[0].status, "pending")
   data["pulls/42"].head.sha = original
+  const quoted = data["pulls/42/comments"]
+  data["pulls/42/comments"] = []
+  let stale
+  await assert.rejects(sendReview({ ...opts(), recheck: (ids) => (stale = ids) }), /discussion changed/)
+  assert.deepEqual([...stale], [n.id])
+  assert.equal(requests.length, 0)
+  assert.equal(book.attempt, undefined)
+  data["pulls/42/comments"] = quoted
   assert.deepEqual(await loadBook(local, previous.review), previous)
   const cfg = join(root, "config.ts")
   const getter = ctx.client.session.get
@@ -332,4 +340,63 @@ test("analysis on another PR never adopts or erases a verification checkpoint", 
   assert.deepEqual(saved.snapshot, snapshot)
   assert.equal(saved.notes[0].analysis, true)
   assert.deepEqual(await readdir(base), [reviewID(s)])
+})
+
+test("files and discussion are available before CI finishes, and cancellation prevents late updates", async (t) => {
+  const { repo, data } = await setup(t)
+  const checks = "commits/" + repo.head + "/check-runs"
+  const original = data[checks]
+  const gate = Promise.withResolvers()
+  data[checks] = async () => {
+    await gate.promise
+    return Response.json(original)
+  }
+  const seen = Promise.withResolvers()
+  const done = Promise.withResolvers()
+  const abort = new AbortController()
+  const s = await github(repo, 42, abort.signal, (initial, p) => {
+    if (p.discussion.length) seen.resolve(p)
+    if (p.ci === "failed") done.resolve({ initial, p })
+  })
+  assert.equal(s.files.length, 2)
+  assert.equal((await seen.promise).ci, "loading…")
+  gate.resolve()
+  assert.equal((await done.promise).initial, s.pull)
+  assert.equal((await done.promise).p.discussion.length, 3)
+  const slow = Promise.withResolvers()
+  const called = Promise.withResolvers()
+  data["pulls/42/comments"] = async () => {
+    await slow.promise
+    called.resolve()
+    return Response.json([])
+  }
+  const states = []
+  await github(repo, 42, abort.signal, (_, p) => states.push(p))
+  abort.abort()
+  const before = states.length
+  slow.resolve()
+  await called.promise
+  await new Promise((r) => setImmediate(r))
+  assert.equal(states.length, before)
+})
+
+test("revalidate only quoted sources and detect edits, deletion or moved lines at the same revision", async (t) => {
+  const { repo, data, calls } = await setup(t)
+  data["pulls/42"].body = "Original"
+  const { pull } = await github(repo, 42, signal)
+  const [description, inline, review, comment] = pull.discussion
+  const offset = calls.length
+  assert.deepEqual([...(await verifyPull(pull, signal, [inline, inline]))], [])
+  assert.deepEqual(
+    calls.slice(offset).map((s) => s.split("?")[0]),
+    ["pulls/42/comments", "pulls/42"],
+  )
+  data["pulls/42/comments"][0].line++
+  data["pulls/42"].body = "Edited"
+  data["pulls/42/reviews"][0].body = "Different"
+  data["issues/42/comments"] = []
+  assert.deepEqual(
+    [...(await verifyPull(pull, signal, [description, inline, review, comment]))],
+    ["description", "comment1", "review", "other"],
+  )
 })

@@ -301,3 +301,26 @@ test("an interrupted review reopens on Home after restart with partial edits and
   await ui.press("Please finish" + f2, /1 pending/)
   await ui.press("P", /#2 in reply to #1/)
 })
+
+test("Esc cancels checkpoint work before delivery and one retry sends the preserved note", async (t) => {
+  const box = await fixture(t, { startHome: true, receiver: true })
+  await feature(box.root)
+  await writeFile(
+    join(box.home, "bin", "git"),
+    '#!/bin/sh\nPATH="$' + '{PATH#*:}"\ncase "$*" in *hash-object*) sleep 0.6;; esac\nexec git "$@"\n',
+    { mode: 0o755 },
+  )
+  const ui = await terminal(t, box, 100, 24)
+  await ui.press(altR, review)
+  await ui.press("c", /Save locally/)
+  await ui.press("Review the budget" + f2, /1 pending/)
+  await ui.press("R", /Review summary/)
+  await ui.press(":submit\r", /Esc Cancel/)
+  await ui.press(esc, /Send cancelled/)
+  assert.match(ui.screen(), /1 pending/)
+  await assert.rejects(box.read("created"), { code: "ENOENT" })
+  await assert.rejects(box.read("outbox"), { code: "ENOENT" })
+  await ui.press(":submit\r", /Stargate sandbox from Home/)
+  const sent = JSON.parse(await box.read("outbox"))
+  assert.match(sent.text, /Review the budget/)
+})

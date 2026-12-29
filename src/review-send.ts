@@ -158,6 +158,8 @@ type Options = {
   id: string
   signal: AbortSignal
   allowGap?: string
+  progress?: (done: number, total: number) => void
+  dispatch?: () => void
   update: (book: Book) => void
   recheck: (ids: Set<string>) => void
   warn: (reason: string) => void
@@ -189,7 +191,7 @@ export async function sendReview(o: Options) {
     if (pr) attempt.fixes = { slug: pr.slug, number: pr.number }
     const working = await compare(local, "working", "", signal)
     try {
-      attempt.snapshot = await snapshot(dir, working, signal)
+      attempt.snapshot = await snapshot(dir, working, signal, o.progress)
       if (pr) attempt.snapshot.local = localID(local)
     } catch (e) {
       signal.throwIfAborted()
@@ -202,6 +204,18 @@ export async function sendReview(o: Options) {
       attempt.reason = reason
     }
   }
+  async function checkPull() {
+    if (!repo.pull) return
+    const changed = await verifyPull(
+      repo.pull,
+      signal,
+      notes.flatMap((n) => (n.quote ? [n.quote] : [])),
+    )
+    if (changed.size) {
+      o.recheck(new Set(notes.filter((n) => n.quote && changed.has(n.quote.id)).map((n) => n.id)))
+      throw Error("GitHub discussion changed · refresh and recheck the flagged notes")
+    }
+  }
   let locked: Book
   try {
     const invalid = await validateNotes(repo, dir, book, notes, ctx, dest, signal)
@@ -209,6 +223,8 @@ export async function sendReview(o: Options) {
       o.recheck(invalid)
       throw Error("Needs recheck · update or resolve flagged comments")
     }
+    // Reject withdrawn feedback before creating a conversation on Home.
+    if (!dest.session && notes.some((n) => n.quote)) await checkPull()
     check()
     locked = await writeBook(dir, book, (b) => {
       b.attempt = attempt
@@ -238,7 +254,7 @@ export async function sendReview(o: Options) {
     const session = await ctx.client.session.get({ sessionID: target })
     if (session.id !== target || session.location.directory !== dest.directory)
       throw Error("Target session changed")
-    if (repo.pull) await verifyPull(repo.pull, signal)
+    await checkPull()
     // Creating or resolving a session may take long enough for an agent or
     // a different terminal to update the checkout. Check again before dispatch.
     const invalid = await validateNotes(repo, dir, book, notes, ctx, dest, signal)
@@ -251,6 +267,7 @@ export async function sendReview(o: Options) {
       if (delta.problem || delta.files.length) throw Error("Files changed")
     }
     check()
+    o.dispatch?.()
     started = true
     const received = await ctx.client.session.prompt(
       { sessionID: target, text, delivery: "queue" },
@@ -263,6 +280,7 @@ export async function sendReview(o: Options) {
     const status = (e as { status?: number })?.status
     if (!started || (status && [400, 401, 403, 404, 409, 422].includes(status))) {
       update(await settle(dir, locked, false))
+      signal.throwIfAborted()
       if (
         !started &&
         e instanceof Error &&

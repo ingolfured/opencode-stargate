@@ -24,6 +24,7 @@ export type Pull = {
   base: string
   merge: string
   ci: string
+  loadingDiscussion?: boolean
   approvals: string
   discussion: Discussion[]
   incomplete: string[]
@@ -92,6 +93,26 @@ export function pullNumber(query: string, slug: string) {
   if (link && link[1].toLowerCase() !== slug.toLowerCase()) throw Error("Choose a PR in " + slug)
   const number = Number(link?.[2] ?? /^#?(\d+)$/.exec(query)?.[1])
   if (Number.isSafeInteger(number) && number > 0) return number
+}
+
+export function pullChoices(query: string, items: string[], slug?: string) {
+  const q = query.trim().toLowerCase()
+  const matches = items.filter((item) => item.toLowerCase().includes(q))
+  if (slug && q.startsWith("https://")) {
+    try {
+      const id = pullNumber(q, slug)
+      return id ? ["#" + id + "  Open from URL"] : []
+    } catch {
+      // Enter reports a different repository without opening it.
+      return []
+    }
+  }
+  const id = /^#?\d+$/.test(q) ? pullNumber(q, "") : undefined
+  if (!id) return matches
+  const exact = items.find((item) => item.startsWith("#" + id + " "))
+  const direct = exact ?? "#" + id + "  Open by number"
+  const other = matches.filter((item) => item !== exact)
+  return exact || q.startsWith("#") ? [direct, ...other] : [...other, direct]
 }
 
 async function credential(signal: AbortSignal) {
@@ -186,12 +207,45 @@ export async function openPulls(repo: Repo, signal: AbortSignal) {
     more: page.more,
   }
 }
-export function sameRevision(p: Pull, d: Details) {
+export function sameRevision(p: Pick<Pull, "number" | "base" | "head">, d: Details) {
   return p.number === d.number && p.head === d.head.sha && p.base === d.base.sha
 }
-export async function verifyPull(p: Pull, signal: AbortSignal) {
-  const { value } = await (await api(p.slug, signal)).read<Details>("/pulls/" + p.number)
+const bodyText = (body?: string) => clean((body ?? "").replace(/\r\n/g, "\n"))
+// Re-read only the types of discussion explicitly included in this submission.
+// A review comment can change without a new commit.
+export async function verifyPull(p: Pull, signal: AbortSignal, quotes: Discussion[] = []) {
+  const { read, list } = await api(p.slug, signal)
+  const path = "/pulls/" + p.number
+  const source = (q: Discussion) =>
+    q.id === "description"
+      ? ""
+      : q.path
+        ? path + "/comments"
+        : q.state === "Comment"
+          ? "/issues/" + p.number + "/comments"
+          : path + "/reviews"
+  const kinds = new Set(quotes.map(source).filter(Boolean))
+  const fresh = new Map<string, Comment[]>()
+  await Promise.all([...kinds].map(async (k) => fresh.set(k, await list<Comment>(k))))
+  const { value } = await read<Details>(path)
   if (!sameRevision(p, value)) throw Error("GitHub PR changed · refresh and check your notes")
+  return new Set(
+    quotes
+      .filter((q) => {
+        if (q.id === "description") return bodyText(value.body) !== q.body || author(value) !== q.author
+        const c = fresh.get(source(q))?.find((item) => item.node_id === q.id)
+        return (
+          !c ||
+          c.state === "PENDING" ||
+          bodyText(c.body) !== q.body ||
+          author(c) !== q.author ||
+          c.path !== q.path ||
+          (c.line ?? undefined) !== q.line ||
+          (c.path && (c.side === "LEFT" ? "old" : "new") !== q.side)
+        )
+      })
+      .map((q) => q.id),
+  )
 }
 
 export function checkState(runs: Result | undefined, status?: { total_count: number; state: string }) {
@@ -234,6 +288,7 @@ export async function github(
   repo: Repo,
   chosen: number | undefined,
   signal: AbortSignal,
+  onUpdate?: (original: Pull, updated: Pull) => void,
 ): Promise<Comparison> {
   const slug = await remote(repo, signal)
   const { read, list, authenticated } = await api(slug, signal)
@@ -262,61 +317,13 @@ export async function github(
   const { value: d } = await read<Details>(path)
   if (!/^[0-9a-f]{40}$/.test(d.head.sha) || !/^[0-9a-f]{40}$/.test(d.base.sha) || d.number !== id)
     throw Error("Invalid GitHub revision")
-  const incomplete: string[] = []
-  const optional = async <T>(key: string, request: Promise<T>) =>
-    request.catch(() => {
-      incomplete.push(key)
-      return undefined
-    })
-  const commit = "/commits/" + d.head.sha
-  const [files, inline, comments, reviews, checks, status, graph] = await Promise.all([
-    list<File>(path + "/files", 30),
-    optional("threads", list<Comment>(path + "/comments")),
-    optional("comments", list<Comment>("/issues/" + id + "/comments")),
-    optional("reviews", list<Comment>(path + "/reviews")),
-    optional("checks", read<Result>(commit + "/check-runs?per_page=100")),
-    optional("status", read<{ state: string; total_count: number }>(commit + "/status")),
-    authenticated ? optional("resolution", read<Graph>("", id)) : undefined,
-  ])
-  signal.throwIfAborted()
+  // Keep the response budget for the files and the revision check first.
+  const files = await list<File>(path + "/files", 30)
   if (files.length !== d.changed_files) throw Error("Incomplete GitHub file list · r to refresh")
-  const resolution = graph?.value.data?.repository?.pullRequest?.reviewThreads
-  if (graph && (!resolution || resolution.pageInfo.hasNextPage)) incomplete.push("resolution")
-  const resolved = new Map(resolution?.nodes.map((t) => [t.comments.nodes[0]?.id, t.isResolved]))
-  const states = new Map<string, string>()
-  const discussion: Discussion[] = []
-  if (d.body)
-    discussion.push({
-      id: "description",
-      author: author(d),
-      state: "Description",
-      body: clean(d.body.replace(/\r\n/g, "\n")),
-    })
-  function add(c: Comment, state: string) {
-    if (!c.body?.trim() || (c.path && sensitive(c.path))) return
-    discussion.push({
-      id: c.node_id,
-      author: author(c),
-      body: clean(c.body.replace(/\r\n/g, "\n")),
-      path: c.path,
-      line: c.line ?? undefined,
-      side: c.path ? (c.side === "LEFT" ? "old" : "new") : undefined,
-      state,
-    })
-  }
-  const roots = new Map(inline?.map((c) => [c.id, c]))
-  for (const c of inline ?? []) {
-    const root = roots.get(c.in_reply_to_id ?? c.id) ?? c
-    const done = resolved.get(root.node_id)
-    add(c, done ? "Resolved" : done === false ? "Unresolved" : "Inline")
-  }
-  for (const c of reviews ?? []) {
-    if (c.state && ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(c.state))
-      states.set(author(c), c.state)
-    if (c.state !== "PENDING") add(c, c.state?.replaceAll("_", " ") ?? "Review")
-  }
-  for (const c of comments ?? []) add(c, "Comment")
-  const decisions = [...states.values()]
+  const verified = (await read<Details>(path)).value
+  if (!sameRevision({ number: id, head: d.head.sha, base: d.base.sha }, verified))
+    throw Error("PR changed while loading · r to refresh")
+  signal.throwIfAborted()
   const pull: Pull = {
     slug,
     sameRepo: d.head.repo?.full_name.toLowerCase() === slug.toLowerCase(),
@@ -337,24 +344,109 @@ export async function github(
             : d.mergeable == null
               ? "Merge unknown"
               : "No conflicts",
-    ci: checkState(checks?.value, status?.value),
-    approvals: !reviews
-      ? "Review unknown"
-      : decisions.includes("CHANGES_REQUESTED")
-        ? "Changes requested"
-        : decisions.filter((v) => v === "APPROVED").length + " approved",
-    unresolved:
-      resolution && !resolution.pageInfo.hasNextPage
-        ? resolution.nodes.filter((n) => !n.isResolved).length
-        : undefined,
-    discussion,
-    incomplete,
+    ci: "loading…",
+    approvals: "Loading discussion…",
+    loadingDiscussion: true,
+    discussion: [],
+    incomplete: [],
   }
-  if (!sameRevision(pull, (await read<Details>(path)).value))
-    throw Error("PR changed while loading · r to refresh")
+  let current = pull
+  const update = (fields: Partial<Pull>, missing: string[]) => {
+    if (signal.aborted) return
+    current = { ...current, ...fields, incomplete: [...current.incomplete, ...missing] }
+    onUpdate?.(pull, current)
+  }
+  const optional = async <T>(missing: string[], key: string, request: Promise<T>) =>
+    request.catch(() => {
+      missing.push(key)
+      return undefined
+    })
+  async function checks() {
+    const missing: string[] = []
+    const commit = "/commits/" + pull.head
+    const [runs, status] = await Promise.all([
+      optional(missing, "checks", read<Result>(commit + "/check-runs?per_page=100")),
+      optional(missing, "status", read<{ state: string; total_count: number }>(commit + "/status")),
+    ])
+    update({ ci: checkState(runs?.value, status?.value) }, missing)
+  }
+  async function conversation() {
+    const missing: string[] = []
+    const [inline, comments, reviews, graph] = await Promise.all([
+      optional(missing, "threads", list<Comment>(path + "/comments")),
+      optional(missing, "comments", list<Comment>("/issues/" + pull.number + "/comments")),
+      optional(missing, "reviews", list<Comment>(path + "/reviews")),
+      authenticated ? optional(missing, "resolution", read<Graph>("", pull.number)) : undefined,
+    ])
+    if (signal.aborted) return
+    // Discard a discussion collected across revisions.
+    const latest = (await read<Details>(path)).value
+    if (!sameRevision(pull, latest)) throw Error("PR changed")
+    const resolution = graph?.value.data?.repository?.pullRequest?.reviewThreads
+    if (graph && (!resolution || resolution.pageInfo.hasNextPage)) missing.push("resolution")
+    const resolved = new Map(resolution?.nodes.map((t) => [t.comments.nodes[0]?.id, t.isResolved]))
+    const states = new Map<string, string>()
+    const discussion: Discussion[] = []
+    if (latest.body)
+      discussion.push({
+        id: "description",
+        author: author(latest),
+        state: "Description",
+        body: bodyText(latest.body),
+      })
+    function add(c: Comment, state: string) {
+      if (!c.body?.trim() || (c.path && sensitive(c.path))) return
+      discussion.push({
+        id: c.node_id,
+        author: author(c),
+        body: bodyText(c.body),
+        path: c.path,
+        line: c.line ?? undefined,
+        side: c.path ? (c.side === "LEFT" ? "old" : "new") : undefined,
+        state,
+      })
+    }
+    const roots = new Map(inline?.map((c) => [c.id, c]))
+    for (const c of inline ?? []) {
+      const root = roots.get(c.in_reply_to_id ?? c.id) ?? c
+      const done = resolved.get(root.node_id)
+      add(c, done ? "Resolved" : done === false ? "Unresolved" : "Inline")
+    }
+    for (const c of reviews ?? []) {
+      if (c.state && ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(c.state))
+        states.set(author(c), c.state)
+      if (c.state !== "PENDING") add(c, c.state?.replaceAll("_", " ") ?? "Review")
+    }
+    for (const c of comments ?? []) add(c, "Comment")
+    const decisions = [...states.values()]
+    update(
+      {
+        loadingDiscussion: false,
+        approvals: !reviews
+          ? "Review unknown"
+          : decisions.includes("CHANGES_REQUESTED")
+            ? "Changes requested"
+            : decisions.filter((v) => v === "APPROVED").length + " approved",
+        unresolved:
+          resolution && !resolution.pageInfo.hasNextPage
+            ? resolution.nodes.filter((n) => !n.isResolved).length
+            : undefined,
+        discussion,
+      },
+      missing,
+    )
+  }
+  const extra = Promise.all([
+    checks().catch(() => update({ ci: "unknown" }, ["checks"])),
+    conversation().catch(() =>
+      update({ loadingDiscussion: false, approvals: "Refresh discussion · r" }, ["discussion"]),
+    ),
+  ])
+  if (!onUpdate) await extra
+  signal.throwIfAborted()
   return {
     ...repo,
-    pull,
+    pull: onUpdate ? pull : current,
     scope: "github",
     from: d.base.sha,
     base: label(d.base.ref),

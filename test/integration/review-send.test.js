@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { join } from "node:path"
-import { writeFile } from "node:fs/promises"
+import { writeFile, readdir } from "node:fs/promises"
 import { feature, git } from "../support/review.js"
 import { tempDirectory } from "../support/temp.js"
 import { compare, repository } from "../../dist/review.js"
@@ -222,4 +222,29 @@ test("missing history stays locked until explicit acknowledgement and never mark
   assert.equal((await read()).run.outcome, undefined)
   assert.equal((await finishRun(ctx, dir, b, signal, true)).run.outcome, "unknown")
   assert.equal((await read()).notes[0].status, "sent")
+})
+
+test("cancel during checkpoint preparation keeps the review, cleans up the batch and permits one retry", async (t) => {
+  const { root, options, requests, read, dir } = await setup(t)
+  for (let i = 0; i < 67; i++) await writeFile(join(root, "file " + i + ".txt"), "test" + i)
+  const ctl = new AbortController()
+  await assert.rejects(
+    sendReview({
+      ...options,
+      signal: ctl.signal,
+      progress: (n, total) => {
+        if (n < total) ctl.abort()
+      },
+    }),
+    { name: "AbortError" },
+  )
+  assert.equal(requests.length, 0)
+  assert.equal((await read()).attempt, undefined)
+  assert.equal(pending(await read()).length, 3)
+  assert.equal((await readdir(dir)).length, 1)
+  const progress = []
+  await sendReview({ ...options, progress: (n) => progress.push(n) })
+  assert.deepEqual(progress.slice(0, 2), [32, 64])
+  assert.equal(requests.length, 1)
+  assert.equal((await readdir(join(dir, (await read()).snapshot.id))).includes("batch"), false)
 })

@@ -185,7 +185,12 @@ export function omitReason(s: Comparison) {
 
 // Store just a tree and changed blobs in an isolated object directory. Git
 // resolves unchanged objects from the checkout, including in linked worktrees.
-export async function snapshot(dir: string, working: Comparison, signal: AbortSignal): Promise<Snapshot> {
+export async function snapshot(
+  dir: string,
+  working: Comparison,
+  signal: AbortSignal,
+  progress?: (done: number, total: number) => void,
+): Promise<Snapshot> {
   const why = omitReason(working)
   if (why) throw Error(why)
   const { root, head } = working
@@ -206,16 +211,48 @@ export async function snapshot(dir: string, working: Comparison, signal: AbortSi
     let left = cap
     const remove: string[] = [],
       add: string[] = []
+    // Hash bounded batches of validated bytes. Never let Git reopen live paths,
+    // follow a replacement symlink, or run a checkout's conversion filters.
+    const files = working.files.filter((f) => f.status !== "D")
     for (const f of working.files) {
       if (f.previous || f.status === "D")
         remove.push("0 " + "0".repeat(head.length) + "\t" + (f.previous || f.file) + "\0")
-      if (f.status === "D") continue
-      const bytes = await disk(root, f.file, left, signal)
-      if (bytes.includes(0)) throw Error("Binary file in snapshot")
-      left -= bytes.length
-      const blob = await gitReader(root, signal, env, bytes)("hash-object", "-w", "--stdin")
-      add.push(f.after + " " + blob.trim() + "\t" + f.file + "\0")
     }
+    const staging = join(folder, "batch")
+    if (files.length > 1) await mkdir(staging, { mode: 0o700 })
+    for (let start = 0; start < files.length; start += 32) {
+      const group = files.slice(start, start + 32)
+      const paths: string[] = []
+      let single: Buffer | undefined
+      for (const f of group) {
+        signal.throwIfAborted()
+        const bytes = await disk(root, f.file, left, signal)
+        if (bytes.includes(0)) throw Error("Binary file in snapshot")
+        left -= bytes.length
+        if (group.length === 1) single = bytes
+        else {
+          const path = join(staging, String(paths.length))
+          await writeFile(path, bytes, { mode: 0o600, signal })
+          paths.push(path)
+        }
+      }
+      const ids = (
+        single
+          ? await gitReader(root, signal, env, single)("hash-object", "-w", "--stdin")
+          : await git("hash-object", "-w", "--no-filters", "--", ...paths)
+      )
+        .trim()
+        .split("\n")
+      if (
+        ids.length !== group.length ||
+        ids.some((id) => id.length !== head.length || !/^[0-9a-f]+$/.test(id))
+      )
+        throw Error(raced)
+      group.forEach((f, i) => add.push(f.after + " " + ids[i] + "\t" + f.file + "\0"))
+      progress?.(start + group.length, files.length)
+    }
+    if (files.length > 1) await rm(staging, { recursive: true, force: true })
+    signal.throwIfAborted()
     if (remove.length || add.length)
       await gitReader(root, signal, env, Buffer.from([...remove, ...add].join("")))(
         "-c",

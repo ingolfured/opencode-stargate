@@ -15,6 +15,10 @@ export default {
         const path = new URL(url).pathname.replace(/^\/(?:repos\/acme\/relay\/)?/, "")
         const data = JSON.parse(readFileSync(github, "utf8"))
         appendFileSync(join(process.env.HOME, "github-calls"), (init.method ?? "GET") + " " + path + "\n")
+        while (data.hold === path && !existsSync(join(process.env.HOME, "release"))) {
+          init.signal.throwIfAborted()
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
         return path in data ? Response.json(data[path]) : new Response(null, { status: 404 })
       }
     }

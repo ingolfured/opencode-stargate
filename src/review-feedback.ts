@@ -240,9 +240,9 @@ export function nextPending(files: Change[], file: string, todo: string[]) {
 }
 // The PR and its local diff share sent threads and stable numbers. Unsent
 // messages belong to exactly one of the two views.
-export function inView(n: Note, repo?: Repo) {
+export function inView(n: Note, repo?: Repo, history?: ReturnType<typeof threads>) {
   if (!repo || (!repo.pull && !repo.fixes)) return true
-  if (n.sent) return !repo.fixes || !n.analysis
+  if (n.sent) return !repo.fixes || !n.analysis || !!history?.local.has(history.roots.get(n.id)!)
   return (n.scope === "github") === !!repo.pull
 }
 export function pending(book: Book, repo?: Repo) {
@@ -308,7 +308,7 @@ export function requestText(book: Book, repo: Repo, id: string) {
         ...(a ? a.excerpt.map((line) => "> " + quote(line)) : []),
         ...(n.quote
           ? [
-              "GitHub excerpt " +
+              (repo.fixes ? "Saved GitHub excerpt from the original review (offline) " : "GitHub excerpt ") +
                 JSON.stringify({
                   author: n.quote.author,
                   line: n.quote.line,
@@ -329,13 +329,28 @@ export function requestText(book: Book, repo: Repo, id: string) {
 export function threads(book: Book) {
   const roots = new Map<string, Note>()
   const latest = new Map<Note, Note>()
+  // An analysis-only follow-up is part of a local thread once that thread
+  // has a local submission. Standalone analysis stays in the PR view.
+  const local = new Set<Note>()
   for (const n of book.notes) {
     const parent = n.followup && roots.get(n.followup)
     const root = parent || n
     roots.set(n.id, root)
-    if (n.sent) latest.set(root, n)
+    if (n.sent) {
+      latest.set(root, n)
+      if (!n.analysis) local.add(root)
+    }
   }
-  return { roots, latest }
+  return { roots, latest, local }
+}
+export function activeFixes(book: Book) {
+  if (book.attempt || (book.run && !book.run.outcome)) return true
+  const history = threads(book)
+  return book.notes.some(
+    (n) =>
+      n.status !== "resolved" &&
+      (n.sent ? history.local.has(history.roots.get(n.id)!) : n.scope !== "github"),
+  )
 }
 export function resolveNote(b: Book, note: Note) {
   const { roots, latest } = threads(b)
@@ -353,10 +368,11 @@ export function noteFiles(s: Comparison, book: Book) {
   const source = sourceID(s)
   const renamed = new Map<string, string>()
   for (const f of s.files) if (f.previous) renamed.set(f.previous, f.file)
-  const { latest, roots } = threads(book)
+  const history = threads(book)
+  const { latest, roots } = history
   const map = new Map<string, Note[]>()
   for (const n of book.notes) {
-    if (n.status === "resolved" || !inView(n, s)) continue
+    if (n.status === "resolved" || !inView(n, s, history)) continue
     if (n.sent && latest.get(roots.get(n.id)!) !== n) continue
     const carry = n.sent && (s.scope === "since" || s.scope === "branch")
     if (!carry && n.source !== source) continue
