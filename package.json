@@ -32,8 +32,8 @@
     "test:large": "npm run build && node --conditions=browser test/performance/large.mjs"
   },
   "devDependencies": {
-    "@babel/core": "7.29.21",
-    "@babel/preset-typescript": "7.29.17",
+    "@babel/core": "8.1.9",
+    "@babel/preset-typescript": "8.1.8",
     "@opencode/plugin": "2.6.7",
     "@opencode/theme": "2.6.7",
     "@opentui/core": "0.9.18",
@@ -43,7 +43,7 @@
     "babel-preset-solid": "1.9.19",
     "oxlint": "1.99.0",
     "prettier": "3.10.3",
-    "solid-js": "1.9.21",
+    "solid-js": "2.0.6",
     "typescript": "5.9.3"
   },
   "overrides": {
