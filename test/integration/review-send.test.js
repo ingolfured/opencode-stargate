@@ -189,7 +189,12 @@ test("acceptance survives restart, waits through retries and consumes one final 
         {
           type: "assistant",
           finish: "stop",
-          content: [{ type: "text", text: "#1 addressed - Done\n#2 open - clarify" }],
+          content: [
+            {
+              type: "text",
+              text: "#1 addressed - Done\n#2 open - clarify\nTEST BLOCKED | npm test | missing dependency",
+            },
+          ],
         },
         { type: "user", text: requests[0].text },
       ],
@@ -203,6 +208,7 @@ test("acceptance survives restart, waits through retries and consumes one final 
   const saved = await read()
   assert.equal(saved.revision, b.revision + 1)
   assert.equal(saved.run.outcome, "succeeded")
+  assert.deepEqual(saved.run.tests, [{ status: "BLOCKED", detail: "npm test | missing dependency" }])
   assert.deepEqual(
     saved.notes.map((n) => n.status),
     ["addressed", "sent", "sent", "draft"],

@@ -77,7 +77,13 @@ export type Attempt = {
   snapshot?: Snapshot
   reason?: string
 }
+export type TestResult = {
+  status: "PASS" | "FAIL" | "BLOCKED" | "SKIP" | "NONE"
+  detail: string
+}
 export type ReviewRun = {
+  tests?: TestResult[]
+  failures?: string[]
   id: string
   target: string
   messageID?: string
@@ -321,6 +327,14 @@ export function requestText(book: Book, repo: Repo, id: string) {
       ].join("\n")
     }),
     "In your final reply, give one plain line per comment. Use its number and exactly one of these formats, with a short explanation.\n#N addressed - what changed\n#N open - what remains or needs clarification",
+    p && !matchingCheckout(repo)
+      ? "Do not run tests against a different checkout. End with this line.\nTEST NONE | analysis only, checkout differs."
+      : [
+          "After the comments, report every test attempt in order, including baseline failures, retries and workarounds. Read the runner output even when a pipeline exits zero.",
+          "Report each attempt on its own plain line.\nTEST PASS | exact command and arguments | suite or test names, pass/fail/skip counts",
+          "Replace PASS with FAIL, BLOCKED or SKIP as appropriate. Name each failing test and its error or the blocker. Include filters and environment changes. Redact secrets.",
+          "If no tests ran, write TEST NONE | reason. State what you did not run. Never generalize a targeted pass to the full suite or omit earlier failures.",
+        ].join("\n"),
   ].join("\n\n")
 }
 

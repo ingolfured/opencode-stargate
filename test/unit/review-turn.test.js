@@ -9,7 +9,7 @@ import {
   saveNote,
   requestText,
 } from "../../dist/review-feedback.js"
-import { reports, recordOutcome, turnEnd } from "../../dist/review-turn.js"
+import { reports, recordOutcome, testResults, turnEnd } from "../../dist/review-turn.js"
 
 const run = { id: "submission", target: "recipient", messageID: "review", hash: digest("matching prompt") }
 const user = { type: "user", id: "review", text: "matching prompt" }
@@ -154,4 +154,67 @@ test("three rounds on renamed files retain the first request, track one thread a
   resolveNote(b, b.notes[3])
   resolveNote(b, b.notes[3])
   assert.equal(b.notes[3].status, "draft")
+})
+
+test("test reports keep attempts and exact filters separate from numbered replies", () => {
+  const text = [
+    "#1 addressed - Limit retries",
+    "Tests are green",
+    "TEST PASS | missing scope",
+    "> TEST PASS | fake | quote",
+    "~~~",
+    "TEST FAIL | fake | example",
+    "~~~",
+    "TEST FAIL | npm test | 1 failed, retry.limit expected 3 got 4",
+    "TEST BLOCKED | pytest | missing module",
+    "- TEST PASS | node --test 'src/**/*.js' | 1 passed, 2 skipped",
+    "TEST SKIP | npm run e2e | no display",
+  ].join("\n")
+  const b = book()
+  recordOutcome(b, { outcome: "succeeded", text })
+  assert.equal(b.notes[0].status, "addressed")
+  assert.deepEqual(b.run.tests, [
+    { status: "FAIL", detail: "npm test | 1 failed, retry.limit expected 3 got 4" },
+    { status: "BLOCKED", detail: "pytest | missing module" },
+    { status: "PASS", detail: "node --test 'src/**/*.js' | 1 passed, 2 skipped" },
+    { status: "SKIP", detail: "npm run e2e | no display" },
+  ])
+  assert.deepEqual(testResults("Tests are green\nTEST NONE |  "), [])
+  assert.deepEqual(testResults("TEST NONE | analysis only"), [{ status: "NONE", detail: "analysis only" }])
+  assert.equal(testResults("TEST FAIL | test | bad\x1b[2J")[0].detail.includes("\x1b"), false)
+})
+test("runner failures survive a masked exit, retry and pagination but stay in the original turn", async () => {
+  const shell = (text, name = "shell") => ({
+    type: "assistant",
+    finish: "tool-calls",
+    content: [
+      {
+        type: "tool",
+        name,
+        state: {
+          status: "completed",
+          input: { command: "private command" },
+          metadata: { exit: 0 },
+          content: [{ type: "text", text }],
+        },
+      },
+    ],
+  })
+  const pages = [
+    [idle, reply("unrelated"), shell("# fail 42"), idle, reply("Tests are green"), shell("# fail 0")],
+    [
+      shell("ℹ fail 1", "bash"),
+      shell("=== 2 failed, 8 passed in 1.42s ==="),
+      shell("FAILED (errors=8)", "read"),
+      shell("private log\n\x1b[31mFAILED (errors=8)\x1b[0m\n"),
+      user,
+    ],
+  ]
+  const end = await turnEnd(client(pages), run, signal)
+  const b = book()
+  recordOutcome(b, end)
+  assert.deepEqual(b.run.tests, [])
+  assert.deepEqual(b.run.failures, ["FAILED (errors=8)", "=== 2 failed, 8 passed in 1.42s ===", "ℹ fail 1"])
+  assert.doesNotMatch(JSON.stringify(b.run), /private/)
+  assert.equal(b.notes[0].status, "sent")
 })

@@ -85,10 +85,13 @@ The original comment and the agent's reported result appear above the diff. **Ye
 | `c`                 | Reply to the displayed thread. Without one, start a comment                         |
 | `C` or `V` then `c` | Start a separate comment                                                            |
 | `R` then `t`        | Read the selected discussion, including previous attempts and full reviewer text    |
+| `R` then `T`        | Inspect the agent’s test report for the latest handoff                              |
+
+The agent is asked to list exact test commands, filters, results and failing tests, including unsuccessful attempts and reruns. Missing reports, skipped checks and blockers stay visible. Stargate also flags common Python and Node test failure summaries in recent shell output, even if a pipeline exited successfully. These hints can include earlier attempts and can miss unfamiliar or truncated output. Check the chat for full logs.
 
 Follow-ups get their own numbers and refer to the earlier comment. Only pending comments go into the next request. Use the summary for comments on unchanged files. After an interrupted or failed prompt, check the warning and any partial edits. No comment is automatically resolved. If a completion record is missing, check the original chat first. Press `F2` on that screen only if you know the prompt stopped. A queued or active prompt cannot be cleared this way.
 
-Review data lives under `$XDG_STATE_HOME/opencode-stargate/reviews` (normally `~/.local/state/opencode-stargate/reviews`), separate for each worktree and branch. It includes local notes, excerpts, short agent reports, the target session and message IDs, marks and a private Git tree for the last accepted review. Uncommitted content is limited to 16 MiB and 512 changed paths. Sensitive filenames, binary changes, links and submodules can prevent an exact snapshot. Stargate warns before offering to send without one. Filename checks cannot identify every secret. Inspect feedback before sending.
+Review data lives under `$XDG_STATE_HOME/opencode-stargate/reviews` (normally `~/.local/state/opencode-stargate/reviews`), separate for each worktree and branch. It includes local notes, excerpts, agent replies, the latest test report, the target session and message IDs, marks and a private Git tree for the last accepted review. Uncommitted content is limited to 16 MiB and 512 changed paths. Sensitive filenames, binary changes, links and submodules can prevent an exact snapshot. Stargate warns before offering to send without one. Filename checks cannot identify every secret. Inspect feedback before sending.
 
 ### Read Markdown or edit a file
 

@@ -109,7 +109,12 @@ test("PR identities, marks and agent instructions respect the checkout and revis
   assert.doesNotMatch(text, /Try 600 ms locally/)
   assert.match(text, /locally and test/)
   assert.match(text, /Never post/)
+  for (const prompt of [text, follow]) {
+    assert.match(prompt, /exact command and arguments/)
+    assert.match(prompt, /Name each failing test/)
+    assert.match(prompt, /TEST NONE/)
+  }
   assert.doesNotMatch(text, /\n#1 addressed/)
   for (const repo of [changed, { ...s, branch: "elsewhere" }, { ...s, pull: { ...pull, sameRepo: false } }])
-    assert.match(requestText(b, repo, "batch"), /Analysis only/)
+    assert.match(requestText(b, repo, "batch"), /Analysis only[\s\S]*TEST NONE \| analysis only/)
 })

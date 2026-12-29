@@ -78,6 +78,7 @@ test("saved excerpts and reviewer text are isolated from paths, drafts, resolved
   saveNote(b, b.notes[0], "keep out", true)
   assert.equal(b.notes.length, 2)
   let payload = requestText(b, s, "id")
+  assert.match(payload, /every test attempt/)
   assert.doesNotMatch(payload, /keep out/)
   assert.ok(payload.includes('> "a"\n> "b"'))
   assert.ok(!payload.includes(n.id))

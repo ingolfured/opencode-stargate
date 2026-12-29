@@ -82,7 +82,7 @@ test("OpenCode keeps Review closed during a tool step and an unfinished final an
     t,
     box,
     [{ name: "read", args: { path } }],
-    "#1 addressed - Final limit is five.",
+    "#1 addressed - Final limit is five.\nTEST FAIL | npm test | retries.limit expected 3 got 5\nTEST PASS | npm test -- retries | 1 passed, suite not rerun",
   )
   const ui = await terminal(t, box, 88, 22)
   await ui.press("\x1br", /timeout = 2000/)
@@ -111,6 +111,14 @@ test("OpenCode keeps Review closed during a tool step and an unfinished final an
   assert.match(ui.screen(), /Final limit is five/)
   assert.doesNotMatch(ui.screen(), /premature|retries = 4/)
   assert.equal(agent.steps(), 2)
+  await ui.until(/Agent reported test failures/)
+  await ui.press("R", /T Tests/)
+  await ui.press("T", /Tests · latest handoff/)
+  assert.match(ui.screen(), /FAIL +npm test/)
+  assert.match(ui.screen(), /retries.limit expected 3 got 5/)
+  assert.match(ui.screen(), /PASS +npm test -- retries/)
+  assert.match(ui.screen(), /1 passed, suite not rerun/)
+  await ui.press("\x1b", /Review summary/)
 })
 
 test("PR feedback opens a local diff only after the OpenCode agent commits twice and finishes", async (t) => {
@@ -131,6 +139,10 @@ test("PR feedback opens a local diff only after the OpenCode agent commits twice
         "' -- config.ts",
     },
   }))
+  tools.push({
+    name: "bash",
+    args: { description: "Simulate a piped test runner", command: "printf 'FAILED (errors=8)\\n' | tail -1" },
+  })
   const agent = await localAgent(t, box, tools, "#1 addressed - Three attempts now take 1800 ms.")
   const ui = await terminal(t, box, 96, 24)
   await ui.press("\x1bg", /timeout = 750/)
@@ -160,9 +172,13 @@ test("PR feedback opens a local diff only after the OpenCode agent commits twice
   assert.match(ui.screen(), /Three attempts now take 1800/)
   assert.doesNotMatch(ui.screen(), /premature|timeout = 800|notes.md|retry.ts/)
   assert.equal(await box.read("github-calls"), calls)
-  assert.equal(agent.steps(), 3)
+  assert.equal(agent.steps(), 4)
+  assert.match(ui.screen(), /Test failures in tool output/)
   await ui.press("z", /1\/1 resolved/)
   await ui.press("R", /#1 resolved/)
+  await ui.press("T", /No test report · check the original chat/)
+  assert.match(ui.screen(), /FAILED \(errors=8\)/)
+  await ui.press("T", /Review summary/)
   await ui.press("t", /Review thread #1/)
   assert.match(ui.screen(), /Keep the total within budget/)
   assert.equal(await git(root, "rev-parse", "HEAD"), await git(root, "rev-parse", "feature/retry"))

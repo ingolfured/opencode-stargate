@@ -61,7 +61,7 @@ const help = [
   ", .             Previous or next thread in this file",
   "V               Select lines · c to comment · Esc cancel",
   "m               Toggle viewed and advance",
-  "R / :review     Summary · t full thread · z resolve/reopen",
+  "R / :review     Summary · t thread · T tests · z resolve/reopen",
   "s               Skip a file with a reason",
   "Ctrl+Enter      Save comment or send from summary",
   "F2 / :submit    Save locally / send from summary",

@@ -55,7 +55,7 @@ type Input = Props & {
   notice: (s: string) => void
   reload: () => void
 }
-type Overlay = "thread" | "note" | "review" | "request" | "help" | "skip"
+type Overlay = "tests" | "thread" | "note" | "review" | "request" | "help" | "skip"
 const msg = (error: unknown) =>
   error instanceof Error && !error.message.startsWith("Command failed")
     ? label(error.message)
@@ -125,11 +125,24 @@ export function reviewNotes(p: Input) {
         ? theme().text.feedback.warning.base
         : accent()
   const outcome = () => book().run?.outcome
+  const testIssue = createMemo(() => {
+    const run = book().run
+    if (!run?.outcome) return ""
+    if (run.failures?.length) return "Test failures in tool output"
+    if (!run.tests?.length) return "No test report"
+    if (run.tests.some((t) => t.status === "FAIL")) return "Agent reported test failures"
+    if (run.tests.some((t) => t.status === "BLOCKED")) return "Tests blocked"
+    if (run.tests.some((t) => t.status === "SKIP")) return "Tests skipped"
+    if (run.tests.some((t) => t.status === "NONE")) return "Tests not run"
+    return ""
+  })
   const warningText = () =>
     outcome() && outcome() !== "succeeded"
       ? (outcome() === "unknown" ? "Completion unconfirmed" : "Prompt " + outcome()) +
         " · Edits may be partial. Check the chat. Comments stay unverified."
-      : ""
+      : testIssue()
+        ? testIssue() + " · R then T for latest test details"
+        : ""
   function cycle(by: number) {
     const list = visible()
     if (!list.length) return p.notice("No open threads here · R review")
@@ -530,8 +543,8 @@ export function reviewNotes(p: Input) {
     }
     if (k === "?") return help()
     const by = k === "j" || k === "down" ? 1 : k === "k" || k === "up" ? -1 : pageStep(k, rows())
-    if (open() === "request" || open() === "thread") {
-      if (escape || (open() === "thread" ? k === "t" : k === "P")) setOpen("review")
+    if (open() === "request" || open() === "thread" || open() === "tests") {
+      if (escape || k === (open() === "thread" ? "t" : open() === "tests" ? "T" : "P")) setOpen("review")
       else if (by) scroller?.scrollBy(by)
       return
     }
@@ -551,6 +564,7 @@ export function reviewNotes(p: Input) {
     if (by) return choose((i) => clamp(i + by, 0, list().length - 1))
     if (e.repeated) return
     if (k === ":") return type(":")
+    if (k === "T" && outcome()) return setOpen("tests")
     if (k === "P" && text()) return setOpen("request")
     if (k === "ctrl+return" || k === "ctrl+enter") {
       if (performance.now() < sendAfter) return report("Saved locally · press again to send")
@@ -677,7 +691,7 @@ export function reviewNotes(p: Input) {
             </text>
             <text fg={fg()}>
               {
-                "Comment   Ctrl+Enter or F2 saves locally. Enter adds a line.\nEsc keeps an unfinished draft. Ctrl+Y copies. Ctrl+X discards edits.\nSummary   Enter visits a note. t shows the full thread.\ne edits. c replies to sent notes. x excludes a pending note.\nYellow means the agent reported a fix. Only you resolve with z.\nP previews exactly what will be sent.\nCtrl+Enter or :submit sends pending comments to the named agent.\nDelivery unknown? Check the chat first, then :accepted or :unsent."
+                "Comment   Ctrl+Enter or F2 saves locally. Enter adds a line.\nEsc keeps an unfinished draft. Ctrl+Y copies. Ctrl+X discards edits.\nSummary   Enter visits a note. t shows the full thread. T shows the latest test report.\ne edits. c replies to sent notes. x excludes a pending note.\nYellow means the agent reported a fix. Only you resolve with z.\nP previews exactly what will be sent.\nCtrl+Enter or :submit sends pending comments to the named agent.\nDelivery unknown? Check the chat first, then :accepted or :unsent."
               }
             </text>
             <text fg={accent2()}>Esc Back</text>
@@ -768,7 +782,7 @@ export function reviewNotes(p: Input) {
             <text fg={green()} truncate>
               {counter() + (all() ? "   " + all() : "")}
             </text>
-            <Show when={warningText()}>
+            <Show when={outcome() && outcome() !== "succeeded"}>
               <text fg={theme().text.feedback.warning.base} truncate>
                 {warningText()}
               </text>
@@ -778,8 +792,15 @@ export function reviewNotes(p: Input) {
                 Delivery unknown · Check chat first, then :accepted or :unsent
               </text>
             </Show>
-            <Show when={!saved().length}>
-              <text fg={muted()}>Nothing to send</text>
+            <Show when={outcome() || !saved().length}>
+              <text fg={muted()} truncate>
+                <Show when={outcome()}>
+                  <span style={{ fg: testIssue() ? theme().text.feedback.warning.base : accent() }}>
+                    {"T Tests · " + (testIssue() || "Agent reported passes")}
+                  </span>
+                </Show>
+                {!saved().length ? (outcome() ? "   " : "") + "Nothing to send" : ""}
+              </text>
             </Show>
             <Index each={list().slice(first(), first() + rows())}>
               {(n, i) => (
@@ -844,12 +865,14 @@ export function reviewNotes(p: Input) {
               <text fg={accent()}>{command() + "▏"}</text>
             </Show>
           </Show>
-          <Show when={open() === "request" || open() === "thread"}>
+          <Show when={open() === "request" || open() === "thread" || open() === "tests"}>
             <text fg={accent()}>
               <b>
-                {open() === "thread"
-                  ? "Review thread " + ref(origin(selected()))
-                  : "Outgoing review · " + target()}
+                {open() === "tests"
+                  ? "Tests · latest handoff"
+                  : open() === "thread"
+                    ? "Review thread " + ref(origin(selected()))
+                    : "Outgoing review · " + target()}
               </b>
             </text>
             <scrollbox
@@ -859,9 +882,47 @@ export function reviewNotes(p: Input) {
               height={Math.max(1, p.height() - 8)}
               scrollX={false}
             >
-              <text fg={fg()} wrapMode="char">
-                {open() === "thread" ? transcript(selected()) : clean(text())}
-              </text>
+              <Show
+                when={open() === "tests"}
+                fallback={
+                  <text fg={fg()} wrapMode="char">
+                    {open() === "thread" ? transcript(selected()) : clean(text())}
+                  </text>
+                }
+              >
+                <Show when={book().run?.failures?.length}>
+                  <text fg={theme().text.feedback.warning.base} wrapMode="char">
+                    {"Test failures in tool output · includes earlier attempts\n" +
+                      book().run!.failures!.join("\n") +
+                      "\n"}
+                  </text>
+                </Show>
+                <text fg={fg()}>
+                  <b>Agent report</b>
+                </text>
+                <Index
+                  each={book().run?.tests ?? []}
+                  fallback={<text fg={muted()}>No test report · check the original chat</text>}
+                >
+                  {(t) => (
+                    <text fg={fg()} wrapMode="word">
+                      <span
+                        style={{
+                          fg:
+                            t().status === "FAIL"
+                              ? theme().diff.text.removed
+                              : t().status === "PASS"
+                                ? accent()
+                                : theme().text.feedback.warning.base,
+                        }}
+                      >
+                        {t().status + "  "}
+                      </span>
+                      {t().detail.replace(/ \| (?=[^|]*$)/, "\n  ")}
+                    </text>
+                  )}
+                </Index>
+              </Show>
             </scrollbox>
             <text fg={muted()}>j/k Scroll Esc Back</text>
           </Show>
