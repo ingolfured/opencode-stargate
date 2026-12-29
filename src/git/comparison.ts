@@ -3,7 +3,7 @@ import { constants } from "node:fs"
 import { open, realpath, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { isAbsolute, join, resolve } from "node:path"
 import { tmpdir } from "node:os"
-import { version, clean, inside, label, readSource } from "../common/files.js"
+import { version, clean, inside, label, readSource, toolMissing } from "../common/files.js"
 import { gitReader } from "./status.js"
 import type { Context } from "@opencode/plugin/tui/context"
 
@@ -108,7 +108,10 @@ async function tracking(git: Git, head: string, current: string): Promise<Repo["
 export async function repository(dir: string, signal: AbortSignal): Promise<Repo> {
   const git = gitReader(dir, signal)
   const root = await optional(git("rev-parse", "--show-toplevel"))
-  if (!isAbsolute(root)) throw Error("No Git worktree here. Alt+E opens Explorer.")
+  if (!isAbsolute(root)) {
+    if (toolMissing("git")) throw Error("Install Git to review changes. Alt+E opens Explorer.")
+    throw Error("No Git worktree here. Alt+E opens Explorer.")
+  }
   const [head, current, master, originHead] = await Promise.all([
     commit(git, "HEAD"),
     optional(git("symbolic-ref", "--short", "HEAD")),
