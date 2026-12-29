@@ -751,7 +751,7 @@ export function Review({
     batch(() => {
       if (collapsed().size) {
         const opened = new Set(collapsed())
-        for (const dir of opened) if (file.startsWith(dir + "/")) opened.delete(dir)
+        for (const dir of opened) if (file.startsWith(dir)) opened.delete(dir)
         if (opened.size !== collapsed().size) fold(opened)
       }
       select(file)
@@ -1184,7 +1184,7 @@ export function Review({
     if (by) return move(index() + by)
     if (key === "h" || key === "left") {
       if (!r.change && !collapsed().has(r.path)) toggle(r)
-      else if (dirname(r.path) !== ".") select(dirname(r.path))
+      else if (dirname(r.path) !== ".") select(dirname(r.path) + "/")
     }
     if ((key === "l" || key === "right") && !r.change) {
       if (collapsed().has(r.path)) toggle(r)

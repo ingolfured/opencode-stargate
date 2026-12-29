@@ -7,20 +7,20 @@ test("review tree folds changed directories and keeps duplicate filenames distin
   const all = reviewRows(files, new Set())
   assert.deepEqual(
     all.map((r) => r.path),
-    ["a", "a/b", "a/b/c.ts", "a/b/d.ts", "a/z.ts", "other", "other/c.ts", "z"],
+    ["a/", "a/b/", "a/b/c.ts", "a/b/d.ts", "a/z.ts", "other/", "other/c.ts", "z"],
   )
   assert.deepEqual(
     all.map((r) => r.depth),
     [0, 1, 2, 2, 1, 0, 1, 0],
   )
   assert.deepEqual(
-    reviewRows(files, new Set(["a/b", "other"])).map((r) => r.path),
-    ["a", "a/b", "a/z.ts", "other", "z"],
+    reviewRows(files, new Set(["a/b/", "other/"])).map((r) => r.path),
+    ["a/", "a/b/", "a/z.ts", "other/", "z"],
   )
   assert.equal(
     reviewRows(
       Array.from({ length: 5000 }, (_, i) => ({ file: "src/" + i })),
-      new Set(["src"]),
+      new Set(["src/"]),
     ).length,
     1,
   )

@@ -481,16 +481,43 @@ export async function detail(
   let patch = row.patch
   if (!patch && scope !== "turn") {
     const paths = row.previous ? [row.previous, file] : [file]
-    patch = await withNewFiles(
-      root,
-      signal,
-      row.untracked ? [file] : [],
-      (g) => g("diff", ...flags, "--unified=" + context, ...range(scope, from, head), "--", ...paths),
-      state.objects,
-    )
+    // A Git pathspec also matches descendants. Check the literal path(s)
+    // from the same invocation, even if only one replacement child remains.
+    const [header, body] = (
+      await withNewFiles(
+        root,
+        signal,
+        row.untracked ? [file] : [],
+        (g) =>
+          g(
+            "diff",
+            ...flags,
+            "--diff-filter=" + row.status,
+            "--raw",
+            "-z",
+            "--patch",
+            "--unified=" + context,
+            ...range(scope, from, head),
+            "--",
+            ...paths,
+          ),
+        state.objects,
+      )
+    ).split("\0\0", 2)
+    if (header.slice(header.indexOf("\0") + 1) === paths.join("\0")) patch = body
   }
-  if (!patch || !/^@@ /m.test(patch)) return note("Patch unavailable · r retry")
+  if (!patch || patch.includes("\ndiff --git ") || !/^@@ /m.test(patch))
+    return note("Patch unavailable · r retry")
   if (patch.length > 256 * 1024 || patch.split("\n").some((line) => line.length > 16000)) return large()
+  if (scope === "github") {
+    // GitHub supplies hunk text. Exclude the two synthetic file headers.
+    const body = patch.slice(patch.indexOf("@@ "))
+    if (
+      (body.match(/^\+/gm)?.length ?? 0) !== row.additions ||
+      (body.match(/^-/gm)?.length ?? 0) !== row.deletions
+    )
+      return note("GitHub patch unavailable · partial diff")
+  }
   return { text: clean(patch.replace(/\r\n/g, "\n")) }
 }
 

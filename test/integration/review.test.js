@@ -199,3 +199,63 @@ test("public /diff client supplies normal patches and session data, with per-fil
     /Large patch/,
   )
 })
+
+test("replacing a file with a directory or the reverse isolates each fallback patch", async (t) => {
+  const { root, g } = await setup(t)
+  const path = join(root, "layout")
+  await writeFile(path, "plain file\n")
+  await g("add", "layout")
+  await g("commit", "-qm", "plain")
+  await unlink(path)
+  await mkdir(path)
+  await writeFile(join(path, "nested"), "child file\n")
+  await writeFile(join(path, ".env"), "HIDDEN_FIXTURE=1\n")
+  await g("add", "layout")
+  for (const side of ["D", "A"]) {
+    if (side === "A") {
+      await g("commit", "-qm", "folder")
+      await g("rm", "-qr", "layout")
+      await writeFile(path, "plain file\n")
+      await g("add", "layout")
+    }
+    for (const scope of ["staged", "working"]) {
+      const s = await compare(await repository(root, signal), scope, "", signal)
+      assert.equal(find(s, "layout").status, side)
+      const patch = (await get(s, "layout")).text
+      assert.match(patch, /plain file/)
+      assert.doesNotMatch(patch, /child file|HIDDEN_FIXTURE/)
+      assert.equal((patch.match(/^diff --git /gm) ?? []).length, 1)
+      assert.match((await get(s, "layout/nested")).text, /child file/)
+      assert.match((await get(s, "layout/.env")).message, /Sensitive/)
+    }
+  }
+})
+
+test("a stale added path cannot silently switch to a single child with the same status", async (t) => {
+  const { root, g, load } = await setup(t)
+  const path = join(root, "new-file")
+  await writeFile(path, "added\n")
+  await g("add", "new-file")
+  const state = await load("staged")
+  await unlink(path)
+  await mkdir(path)
+  await writeFile(join(path, ".env"), "HIDDEN_FIXTURE=1\n")
+  await g("add", "new-file")
+  const result = await get(state, "new-file")
+  assert.equal(result.text, "")
+  assert.match(result.message, /unavailable/)
+})
+
+test("an edited rename still shows its patch and rejects an extra file", async (t) => {
+  const { root, g, load } = await setup(t)
+  await g("mv", "retry.ts", "moved.ts")
+  await writeFile(join(root, "moved.ts"), (await g("show", "HEAD:retry.ts")) + "\n// moved\n")
+  await g("add", "moved.ts")
+  const state = await load("staged")
+  const row = find(state, "moved.ts")
+  assert.equal(row.previous, "retry.ts")
+  const patch = (await get(state, row.file)).text
+  assert.match(patch, /\+\/\/ moved/)
+  row.patch = patch + "\ndiff --git a/another b/another\n@@ -1 +1 @@\n-before\n+after"
+  assert.equal((await get(state, row.file)).text, "")
+})

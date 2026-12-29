@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { writeFile } from "node:fs/promises"
+import { writeFile, mkdir, unlink } from "node:fs/promises"
 import { join } from "node:path"
 import { fixture, terminal } from "../support/terminal.js"
 import { feature, git } from "../support/review.js"
@@ -323,4 +323,26 @@ test("Esc cancels checkpoint work before delivery and one retry sends the preser
   await ui.press(":submit\r", /Stargate sandbox from Home/)
   const sent = JSON.parse(await box.read("outbox"))
   assert.match(sent.text, /Review the budget/)
+})
+
+test("a replaced file and its new directory can each be selected and folded", async (t) => {
+  const box = await fixture(t, { startHome: true })
+  const g = (...args) => git(box.root, ...args)
+  const path = join(box.root, "layout")
+  await g("init", "-q", "-b", "main")
+  await writeFile(path, "old layout\n")
+  await g("add", ".")
+  await g("commit", "-qm", "base")
+  await g("update-ref", "refs/remotes/origin/master", "HEAD")
+  await unlink(path)
+  await mkdir(path)
+  await writeFile(join(path, "child"), "nested content\n")
+  await g("add", "layout")
+  const ui = await terminal(t, box)
+  await ui.press(altR, /old layout/)
+  await ui.press("jh", /▶ layout/)
+  await ui.press("ll", /nested content/)
+  await ui.press("hh", /▶ layout/)
+  await ui.press("k", /old layout/)
+  await ui.press("n", /nested content/)
 })

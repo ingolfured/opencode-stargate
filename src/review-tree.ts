@@ -12,17 +12,19 @@ export function reviewRows(files: Change[], collapsed: ReadonlySet<string>) {
     let prefix = ""
     for (let i = 0; i < parts.length; i++) {
       const name = parts[i]
-      const path = prefix + name
       if (i === parts.length - 1) {
-        rows.push({ path, name, depth: i, change })
+        rows.push({ path: change.file, name, depth: i, change })
         break
       }
+      // A deleted file and its replacement directory can coexist in a diff.
+      // Only directory keys end with a slash, so file keys stay literal Git paths.
+      const path = prefix + name + "/"
       if (!seen.has(path)) {
         rows.push({ path, name, depth: i })
         seen.add(path)
       }
       if (collapsed.has(path)) break
-      prefix = path + "/"
+      prefix = path
     }
   }
   return rows
