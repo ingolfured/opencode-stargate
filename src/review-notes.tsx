@@ -9,6 +9,7 @@ import { compare, detail, scopes, type Change, type Comparison, type Preview, ty
 import { copy } from "./services.js"
 import {
   digest,
+  activeFixes,
   anchor,
   emptyBook,
   location,
@@ -754,7 +755,7 @@ export function reviewNotes(p: Input) {
                     " #" +
                     p.state()!.pull!.number +
                     " · " +
-                    (matchingCheckout(p.state()!) ? "Private feedback · Alt+R to verify" : "Analysis only")
+                    (matchingCheckout(p.state()!) ? "Private feedback · Alt+R after send" : "Analysis only")
                   : label(p.state()?.branch || "") +
                     " · " +
                     scopes[p.state()!.scope] +
@@ -883,6 +884,7 @@ export function reviewNotes(p: Input) {
     comment,
     quote,
     thread,
+    activeFixes: createMemo(() => activeFixes(book())),
     originalRow: createMemo(() => originalRow(thread(), book().run, p.lines())),
     cycle,
     Thread,

@@ -146,6 +146,7 @@ export function Review({
   let pullID: number | undefined
   let requestedFixes: PullRef | undefined
   const [linked, setLinked] = createSignal<PullRef>()
+  const [autoLinked, setAutoLinked] = createSignal(false)
   let pendingLine: Pick<Discussion, "side" | "line" | "path"> | undefined
   let discussionScroll: ScrollBoxRenderable | undefined
   const [picker, setPicker] = createSignal<Awaited<ReturnType<typeof openPulls>>>()
@@ -520,7 +521,15 @@ export function Review({
       const entering = !old || old.root !== info.root || old.branch !== info.branch
       if (info.pull) {
         const { slug, number } = info.pull
-        setLinked(saved.snapshot?.local ? { slug, number } : undefined)
+        // d f opens this PR's checkpoint. Alt+R follows the current branch's
+        // latest handoff only while that review still needs attention.
+        const here = saved.snapshot?.local === localID(info)
+        const branch = here
+          ? await feedback.restore({ ...info, pull: undefined }).catch(() => undefined)
+          : undefined
+        if (signal.aborted || feedback.defer()) return
+        setLinked(here ? { slug, number } : undefined)
+        setAutoLinked(!branch?.attempt && branch?.link?.slug === slug && branch.link.number === number)
       } else {
         setLinked(saved.link)
         setBranchNotes(saved.notes.filter((n) => n.status === "draft" || n.status === "pending").length)
@@ -847,10 +856,11 @@ export function Review({
   const remoteHelp = [
     "d then g        Choose another PR · #number or URL",
     "t               Read GitHub discussion · c quote privately",
-    "Alt+R / d f     Verify PR fixes locally after the agent finishes",
+    "Alt+R           Local review · follows unfinished PR fixes",
+    "d then f        Revisit saved fixes, even after resolving",
     "c / R           Add a private note / review for agent",
     "r               Reload the PR from GitHub",
-    ...help.filter((x) => !["r ", "B ", "f "].some((k) => x.startsWith(k))),
+    ...help.filter((x) => !["r ", "B ", "f ", "Alt+R "].some((k) => x.startsWith(k))),
   ]
   function items() {
     switch (menu()) {
@@ -1236,7 +1246,8 @@ export function Review({
         : narrow()
           ? "t Discuss  c Note  R Review  d PR"
           : linked()
-            ? "Alt+R Local fixes  t Discussion  c Note  R Review  d Source"
+            ? (autoLinked() && feedback.activeFixes() ? "Alt+R" : "d f") +
+              " Local fixes  t Discussion  c Note  R Review  d Source"
             : "t Discussion  c Private note  m Viewed  R Review  d Source"
     if (narrow()) return reading() ? "Tab Files  n/p File  f Toggle" : "Enter Read  d Source  B Base"
     if (reading())
