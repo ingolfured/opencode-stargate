@@ -1,4 +1,4 @@
-import { action, alt, enter, join, painted, record, sandbox, source, tree, writeFile } from "./probe.mjs"
+import { action, alt, tab, join, painted, record, sandbox, source, tree, writeFile } from "./probe.mjs"
 
 await sandbox(
   async (ui) => {
@@ -8,7 +8,7 @@ await sandbox(
       const lastToken = lines.at(-2)
       const lastRow = lines.length
       const row = (n) => (s) => s.includes(n + ":1/" + lastRow) && s.includes(lastToken)
-      await action(ui, "j" + enter, painted(ui, i))
+      await action(ui, "j" + tab, painted(ui, i))
       await action(ui, "G", row(lastRow))
       for (let n = 1; n <= 40; n++) {
         const beforeColour = ui.colors(lastToken) < 3

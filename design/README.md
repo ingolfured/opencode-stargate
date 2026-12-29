@@ -4,7 +4,7 @@
 
 Revision 1.0 · Pre-build design · OpenCode 2.6.7 baseline · MIT
 
-## Two milestones, two entry points
+## Two core milestones, two entry points
 
 | | 1 · Explorer | 2 · Review |
 | --- | --- | --- |
@@ -38,22 +38,22 @@ Both commands open fullscreen with tree focus. The requested view always wins ov
 +----------------------------+---------------------------------------------------+
 | TREE   7 changes   +342 -87   Cached 1m ago                      Agent working |
 | > Ask OpenCode...                                                              |
-| Enter Read   C Root   ^P Files   Alt+R Review   Tab Focus   ? Help   Esc Exit  |
+| Enter Edit   C Root   ^P Files   Alt+R Review   Tab Focus   ? Help   Esc Exit  |
 +--------------------------------------------------------------------------------+
 ```
 
-Select a file to preview it. `Enter` moves into the reader. `Tab` cycles **tree → reader → prompt → tree**. The prompt expands on focus. Pressing `Enter` there sends the message to the active OpenCode session and exits Stargate on acceptance. A rejection keeps the draft and the current file.
+Select a file to preview it. `Enter` edits text directly in Vim. `Tab` focuses the preview. `Tab` cycles **tree → reader → prompt → tree**. The prompt expands on focus. Pressing `Enter` there sends the message to the active OpenCode session and exits Stargate on acceptance. A rejection keeps the draft and the current file.
 
-- **Browse.** Use `j/k` and `h/l`, or click the tree. `C` roots the tree at a folder and `u` goes up. These change browsing and search without moving the agent. The header distinguishes the two directories when they differ.
+- **Browse.** Use `j/k` and `h/l`, or click the tree. `C` roots the tree at a folder and `Backspace` goes up. These change browsing and search without moving the agent. The header distinguishes the two directories when they differ.
 - **Search.** `Ctrl+P` finds files by fuzzy path. `Ctrl+F` filters the tree or searches the open file. `Ctrl+Shift+F` searches file contents with ripgrep. Start on the first non-empty query. No recursive search, index build or model call on entry.
 - **Read.** Highlight syntax in the current theme. Ordinary previews and cache hits start immediately. Only rapid movement through uncached files waits 50 ms. `Enter` bypasses the wait.
-- **Edit occasionally.** `e` opens real Vim on the selected source line. Prototype it in a terminal inside the reader first. Fall back to handing Vim the whole terminal if embedding fails the [editor checks](engineering.md#vim-integration). Browsing and review must work without Vim.
+- **Edit.** Press `Enter` on a file or `e` in the reader to edit its source in the right pane. Quitting returns to the same row in the tree. Markdown renders while browsing and `m` toggles its source. Fall back to handing Vim the whole terminal if embedding fails the [editor checks](engineering.md#vim-integration). Browsing and review must work without Vim.
 
 ### Ask about three lines
 
 ```text
 Alt+E   Open Explorer at the saved position
-Enter   Focus the previewed file
+Tab     Focus the previewed file
 V 2j    Select the current line and the next two
 y       Copy only the source text
 Tab     Expand the prompt
@@ -62,6 +62,16 @@ Enter   Send and return to the conversation
 ```
 
 Reopen with `Alt+E` to resume at the same file. A new session on the same project can restore that position after a restart. Private chat drafts stay with the conversation that owns them.
+
+## 1.5 · Select, ask and manage files
+
+**Select once, then choose an action.** In the tree, `Space` toggles a file or directory and steps down. Ticks and a count stay visible when folders collapse. In filename search use `Ctrl+T` so spaces still work in queries. `Esc` dismisses search before clearing marks. Changing browsing root clears marks. A staged copy or cut remembers its original root.
+
+**Ask.** With marks, `Tab` jumps straight from the tree or file picker to the prompt. Show paths above the input. `Esc` returns to the tree, `Ctrl+U` removes attachments, and `Enter` sends the question and quoted paths to the active session. Keep the question and selection on delivery failure. Resolve paths relative to the agent's directory, using absolute paths outside it. A selected directory is one path. Never enumerate it or read contents to prepare a prompt. Ordinary Tab cycling stays unchanged without marks.
+
+**Manage.** Use marked items or the cursor if none are marked. `yy` stages a copy, `dd` stages a move, `pp` pastes into the highlighted folder or the highlighted file's parent. `Esc` cancels staging. `a` creates a file, `A` creates a directory and `cw` renames one item. `Delete` moves targets directly to the Wastebasket and shows an undo hint. Tree `u` restores the last deletion batch for this session. Verify the stored identities and original paths, and retain undo on a destination conflict. No permanent deletion fallback. A selected folder includes its contents for file operations.
+
+Validate roots, names and collisions before writing. Reject links as direct targets, nested destinations and overlapping source selections. Never merge or silently replace. Run operations asynchronously, identify partial failures, and refresh affected views and search results. Keep all file commands scoped to the tree. Show shortcuts in contextual help.
 
 ## 2 · Review
 
@@ -134,3 +144,7 @@ The mockups use plain ASCII. Monochrome users still need all essential informati
 **Review is ready** when a clean multi-commit branch, dirty edits, partial submissions, agent replies across several commits and a new session all produce the correct review state. Confirm that a failed or ambiguous send never loses a note or silently sends twice.
 
 **Later, if useful:** pinned tabs, creating files, Git history, GitHub PR creation and human review threads, approvals, Slack announcements and browser-based diagrams. These ideas carry no implementation or publishing commitment. A custom Vim engine and a direct Neovim UI client are outside both milestones.
+
+## Optional final milestone · Rust performance evaluation
+
+After Explorer, file management and Review are complete, revisit Rust only if profiling shows a persistent bottleneck. Keep the UI and plugin in TypeScript. Compare a small Rust prototype against the existing implementation in the same OpenCode terminal workloads, including startup, input latency, cancellation and memory use. Skip the backend if the user-visible gains do not justify packaging and maintaining native binaries across platforms.

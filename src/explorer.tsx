@@ -1,7 +1,8 @@
 import type { Context, PanelInput } from "@opencode/plugin/tui/context"
-import { syntaxRules } from "./syntax.js"
+import { syntaxRules, withFallback } from "./syntax.js"
 import {
   getTreeSitterClient,
+  resolveImageRenderProtocol,
   Selection,
   SyntaxStyle,
   StyledText,
@@ -13,6 +14,7 @@ import type {
   EmbeddedTerminalRenderable,
   TextareaRenderable,
   CodeRenderable,
+  ScrollBoxRenderable,
   SimpleHighlight,
   MouseEvent,
   BoxRenderable,
@@ -29,13 +31,15 @@ import {
   batch,
   untrack,
 } from "solid-js"
-import { dirname, relative, resolve } from "node:path"
+import { basename, dirname, relative, resolve } from "node:path"
 import { realpath } from "node:fs/promises"
 import {
+  folderHint,
+  extension,
   language,
   readSource,
+  UnsupportedPreview,
   version,
-  icon,
   label,
   short,
   clamp,
@@ -44,15 +48,45 @@ import {
   type Mark,
   type Point,
 } from "./files.js"
-import { character, keyName, command, nextPane, cursor, viewport, motion } from "./controls.js"
+import { character, keyName, command, nextPane, pageStep, cursor, viewport, motion } from "./controls.js"
+import {
+  create,
+  question,
+  transfer,
+  renameItem,
+  trash,
+  restore,
+  type Receipt,
+  type Transfer,
+  type Action,
+  type Batch,
+} from "./manage.js"
+import { hasThumbnail, previewImages, type Thumbnail } from "./thumbnail.js"
 import { treeState, type Nav } from "./tree.js"
-import { local, refreshGit, copy, paste, submit, type GitState } from "./services.js"
+import {
+  local,
+  refreshGit,
+  copy,
+  paste,
+  submit,
+  homeSender,
+  openInDefaultApp,
+  type GitState,
+} from "./services.js"
 import { fuzzy, matches, search, type PathCache, type Results } from "./search.js"
 import { Vim, type Edit } from "./vim.js"
 import { hints, type Pane, type Picker } from "./help.js"
 
-type Props = { ctx: Context; panel: PanelInput }
+type Props = {
+  ctx: Context
+  panel: Pick<PanelInput, "width" | "focused" | "close"> & { readonly sessionID?: string }
+}
+function locationFor(ctx: Context, sessionID?: string) {
+  // Wait for OpenCode to resolve Home. Its launch default can differ after /cd.
+  return sessionID ? ctx.data.session.get(sessionID)?.location : ctx.location
+}
 type LargeSyntax = { file: Source; tokens: SimpleHighlight[]; offsets: number[] }
+const deletions = new Map<string, Receipt[]>()
 const drafts = new Map<string, string>()
 const pending = new Set<string>()
 const origin = { row: 0, col: 0 }
@@ -60,9 +94,9 @@ const isToggleKey = (e: KeyEvent) =>
   e.name === "e" && (e.meta || e.option) && !e.ctrl && !e.shift && !e.super && !e.hyper
 export function Explorer({ ctx, panel }: Props) {
   const [base, ready] = createSignal("")
-  const [status, report] = createSignal("Checking local session…")
+  const [status, report] = createSignal("Checking local directory…")
   let disposed = false
-  const directory = () => ctx.data.session.get(panel.sessionID)?.location.directory
+  const directory = createMemo(() => locationFor(ctx, panel.sessionID)?.directory)
   function close(e: KeyEvent) {
     if (!panel.focused || base() || e.eventType === "release") return
     e.preventDefault()
@@ -76,9 +110,12 @@ export function Explorer({ ctx, panel }: Props) {
   })
   createEffect(() => {
     const dir = directory()
+    // Home can finish resolving /cd after the page mounts. Rebind to the
+    // resolved location and cancel the old workspace's reads on unmount.
+    if (panel.sessionID && base()) return
+    if (!panel.sessionID) ready("")
     if (!dir) return
-    if (base()) return
-    local(ctx)
+    untrack(() => local(ctx))
       .then(async (ok) => {
         if (!ok) {
           report("Only local OpenCode sessions are supported.")
@@ -87,7 +124,7 @@ export function Explorer({ ctx, panel }: Props) {
         const root = await realpath(dir)
         if (!disposed && directory() === dir) ready(root)
       })
-      .catch(() => report("Could not verify the local session directory."))
+      .catch(() => report("Could not verify the local directory."))
   })
   return (
     <Show when={base()} keyed fallback={<text>{" Stargate   " + status() + "   Esc Close"}</text>}>
@@ -95,19 +132,44 @@ export function Explorer({ ctx, panel }: Props) {
     </Show>
   )
 }
+// Markdown constructs a view for each block. Keep huge generated documents
+// on the windowed source path instead of tying up keyboard input.
+function canRender(file?: Source) {
+  return (
+    file?.language === "markdown" &&
+    !file.partial &&
+    file.display.length <= 128 * 1024 &&
+    file.lines.length <= 2000
+  )
+}
+function languageName(file: Source) {
+  return file.language === "typescriptreact" ? "TSX" : (file.language ?? "Plain text")
+}
+// OpenTUI only invokes onHighlight after a parser error if a chunk
+// processor is present. Avoid allocating ranges on the large-file path.
+function fallbackFor(file: Source) {
+  return file.language && file.display.length <= 64 * 1024 ? <T,>(chunks: T[]) => chunks : undefined
+}
 // OpenTUI bundles these grammars. Warm at most one visible grammar on first
 // use, without scanning the filesystem or requesting optional remote parsers.
 const primed = new Set<string>()
 function warmParser(path?: string) {
   const type = path && language(path)
-  if (!type || primed.has(type) || !["typescript", "javascript", "markdown"].includes(type)) return
+  if (
+    !type ||
+    primed.has(type) ||
+    !["typescript", "typescriptreact", "javascript", "markdown"].includes(type)
+  )
+    return
   primed.add(type)
   void getTreeSitterClient()
     .highlightOnce(" ", type)
     .catch(() => primed.delete(type))
 }
 function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; sessionDir: string }) {
-  const id = panel.sessionID
+  const sessionID = panel.sessionID
+  // A Home draft or undo stack belongs to this launch directory, never a chat.
+  const id = sessionID ?? "home:" + base
   const [state, save] = ctx.storage.store("explorer-v1", { initial: { projects: {} as Record<string, Nav> } })
   const saved = untrack(() => state.projects[base])
   const [mode, focus] = createSignal<Pane>("tree")
@@ -121,6 +183,34 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
   const tree = treeState(base, saved, notice)
   const [rows, height] = createSignal(Math.max(1, ctx.renderer.height - 4))
   const [treeRows, treeHeight] = createSignal(20)
+  const visibleRows = createMemo(() => tree.rows().slice(tree.offset(), tree.offset() + treeRows()))
+  const [hintsByPath, setHints] = createSignal(new Map<string, "empty" | "filtered">())
+  const [hintRevision, checkFolders] = createSignal(0)
+  createEffect(() => {
+    hintRevision()
+    const folders = visibleRows().filter((row) => row.folder && !row.link)
+    const hidden = tree.hidden()
+    if (!folders.length) {
+      setHints(new Map())
+      return
+    }
+    const controller = new AbortController()
+    const signal = controller.signal
+    // Let scrolling settle before probing. Never enumerate the rest of the tree.
+    const timer = setTimeout(async () => {
+      const next = new Map<string, "empty" | "filtered">()
+      for (const row of folders) {
+        const hint = await folderHint(row.path, hidden, signal)
+        if (signal.aborted) return
+        if (hint) next.set(row.path, hint)
+      }
+      setHints(next)
+    }, 40)
+    onCleanup(() => {
+      clearTimeout(timer)
+      controller.abort()
+    })
+  })
   const [width, resize] = createSignal(saved?.width ?? 0)
   const narrow = () => panel.width < 60
   const left = () =>
@@ -128,6 +218,13 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
       ? panel.width
       : clamp(width() || Math.round(panel.width * 0.28), 18, Math.min(42, panel.width - 38))
   const [src, source] = createSignal<Source>()
+  const [raw, setRaw] = createSignal(false)
+  const rendered = () => !raw() && canRender(src())
+  let documentView: ScrollBoxRenderable | undefined
+  let documentTop = 0
+  function rememberScroll() {
+    if (rendered() && documentView && !documentView.isDestroyed) documentTop = documentView.scrollTop
+  }
   const [path, showPath] = createSignal("")
   const [error, fail] = createSignal("")
   const [point, setPoint] = createSignal<Point>(origin)
@@ -136,7 +233,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
   const [wrap, setWrap] = createSignal(false)
   const [edit, editing] = createSignal<Edit>()
   const [git, setGit] = createSignal<GitState>()
-  const working = () => ctx.data.session.status(id) === "running"
+  const working = () => !!sessionID && ctx.data.session.status(sessionID) === "running"
   const [overlay, picker] = createSignal<Picker>()
   const [slashFind, setSlashFind] = createSignal(false)
   const [query, update] = createSignal("")
@@ -145,6 +242,12 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
   const [choice, choose] = createSignal(0)
   const [help, explain] = createSignal(false)
   const [page, turn] = createSignal(0)
+  const [marks, setMarks] = createSignal(new Set<string>(), { equals: false })
+  const [staged, stage] = createSignal<Transfer>()
+  const [dialog, modal] = createSignal<Batch & { action: Action; dir: string }>()
+  const [name, rename] = createSignal("")
+  let undoRequested = false
+  const [busy, doing] = createSignal("")
   const [draft, changeDraft] = createSignal(drafts.get(id) ?? "")
   const [sending, sendingNow] = createSignal(pending.has(id))
   const [sequence, seq] = createSignal("")
@@ -164,6 +267,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     timer: ReturnType<typeof setTimeout>,
     keyTimer: ReturnType<typeof setTimeout>,
     paintTimer: ReturnType<typeof setTimeout>
+  let pendingPreview: (() => void) | undefined
   const paths: PathCache = { generation: 0 }
   function invalidatePaths() {
     paths.current = undefined
@@ -179,6 +283,27 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
   let parseFull: (() => void) | undefined
   let cancelSyntaxFrame: (() => void) | undefined
   const cache = new Map<string, Source>()
+  const thumbnails = previewImages()
+  let treePage: ReturnType<typeof thumbnails.watch>
+  let resultPage: ReturnType<typeof thumbnails.watch>
+  const thumbnailError = (file: string) =>
+    extension(file) === "pdf" ? "PDF file · no preview" : "Image file · no preview"
+  function mediaInfo(file: string, image: Thumbnail) {
+    if (extension(file) !== "pdf") return extension(file).toUpperCase() + "  ·  Enter Open"
+    const total = image.pages ? "/" + image.pages : ""
+    const arrows = image.pages === 1 ? "" : "  ← →"
+    return "PDF · Page " + image.page + total + arrows + "  ·  Enter Open"
+  }
+  function pixels(columns: number, lines: number) {
+    const renderer = ctx.renderer
+    const resolution = renderer.resolution
+    if (resolveImageRenderProtocol("auto", renderer.capabilities, !!resolution) === "blocks") return
+    return {
+      width: columns * (resolution ? resolution.width / renderer.terminalWidth : 10),
+      height: lines * (resolution ? resolution.height / renderer.terminalHeight : 20),
+    }
+  }
+  const [picture, showPicture] = createSignal<Thumbnail>()
   const highlighted = createMemo(() =>
     SyntaxStyle.fromTheme(syntaxRules(ctx.theme), ctx.renderer.nativeScene),
   )
@@ -188,11 +313,11 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
   const dim = () => t().text.muted
   const bg = () => t().background.raised.base
   const active = () => t().background.raised.max
-  const location = () => ctx.data.session.get(id)?.location.directory
+  const location = () => locationFor(ctx, sessionID)?.directory
   createEffect(() => {
-    if (location() === sessionDir || edit()) return
+    if (!sessionID || location() === sessionDir || edit()) return
     ctx.ui.toast.show({
-      message: "Session moved. Reopen Stargate to browse its new location.",
+      message: "Location changed. Reopen Stargate to browse the new directory.",
       variant: "warning",
     })
     panel.close()
@@ -213,12 +338,15 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     }
   }
   function stopRead() {
+    treePage = undefined
+    showPicture(undefined)
     read?.abort()
     syntaxWindow = undefined
     parseFull = undefined
     cancelSyntaxFrame?.()
     cancelSyntaxFrame = undefined
     clearTimeout(timer)
+    pendingPreview = undefined
     clearTimeout(paintTimer)
     clearTimeout(settleTimer)
   }
@@ -302,7 +430,8 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     if (highlights.length <= 200_000) recentSyntax = data
     applyLargeSyntax(data)
   }
-  function preview(file: string, immediate = false, dest: Point = origin, keep = false) {
+  type PreviewOptions = { immediate?: boolean; dest?: Point; keep?: boolean; activate?: "edit" | "open" }
+  function preview(file: string, { immediate, dest = origin, keep, activate }: PreviewOptions = {}) {
     if (edit() || stopped) return
     stopRead()
     const c = (read = new AbortController())
@@ -316,8 +445,27 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     fail("Loading…")
     select(undefined)
     if (!keep) {
+      documentTop = 0
+      setRaw(activate === "open" && mode() === "reader")
       scroll(0)
       remember("")
+    }
+    if (hasThumbnail(file)) {
+      if (activate) void launchFile(file, root)
+      treePage = thumbnails.watch(
+        file,
+        root,
+        c.signal,
+        () => pixels(reader?.width || panel.width, rows()),
+        (image) => {
+          if (tree.root() !== root) return
+          fail("")
+          showPicture(image)
+        },
+        () => fail(thumbnailError(file)),
+        rapid && !activate && !immediate ? 50 : 0,
+      )
+      return
     }
     async function fetchFile() {
       try {
@@ -339,6 +487,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
           fail("")
           position(dest, !keep && dest.row > 0)
         })
+        if (activate === "edit" && mode() === "reader") void editFile()
         if (end)
           void paintPrefix(data, end, openingFrame, c.signal).catch(() => {
             /* Full highlighting remains scheduled. */
@@ -362,30 +511,78 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
         if (!c.signal.aborted) {
           source(undefined)
           fail(err instanceof Error ? err.message : "Cannot read file")
+          if (activate && err instanceof UnsupportedPreview && tree.root() === root)
+            void launchFile(file, root, c.signal)
         }
       }
     }
-    if (rapid && !immediate && !cached) timer = setTimeout(fetchFile, 50)
-    else void fetchFile()
+    if (rapid && !activate && !immediate && !cached) {
+      pendingPreview = () => {
+        clearTimeout(timer)
+        pendingPreview = undefined
+        void fetchFile()
+      }
+      timer = setTimeout(pendingPreview, 50)
+    } else void fetchFile()
   }
-  function previewSelected(force = false) {
+  function previewSelected(options?: PreviewOptions) {
     const item = tree.current()
-    if (item && !item.folder) preview(item.path, force)
+    if (item && !item.folder) preview(item.path, options)
   }
   function move(to: number) {
     steps++
-    tree.move(to)
+    const prior = tree.current()
+    const row = tree.move(to)
+    if (row?.path === prior?.path && path() === row?.path && treePage) return
     previewSelected()
   }
   function open() {
     const item = tree.current()
     if (!item) return
     if (item.folder) {
+      const hint = hintsByPath().get(item.path)
+      if (hint) notice(hint === "empty" ? "Empty folder" : "No visible entries · . toggles dotfiles")
       void tree.toggle(item.path)
       return
     }
-    if (item.path !== src()?.path) preview(item.path, true)
-    focus("reader")
+    if (hasThumbnail(item.path)) {
+      if (path() !== item.path) preview(item.path, { immediate: true })
+      void launchFile(item.path, tree.root())
+      return
+    }
+    setMode("reader")
+    if (item.path !== src()?.path) preview(item.path, { activate: "edit" })
+    else void editFile()
+  }
+  async function openExternally() {
+    const file = overlay()
+      ? result().items[choice()]?.path
+      : mode() === "tree"
+        ? tree.current()?.path
+        : path()
+    if (!file || (mode() === "tree" && !overlay() && tree.current()?.folder)) {
+      notice("Choose a file to open")
+      return
+    }
+    if (overlay()) {
+      dismiss()
+      steps++
+      preview(file, { immediate: true })
+    }
+    if (tree.current()?.path !== file) void tree.reveal(file)
+    return launchFile(file, tree.root())
+  }
+  async function launchFile(file: string, root: string, signal?: AbortSignal) {
+    // Desktop launchers can exit before the viewer closes. Set focus now so
+    // a late exit cannot pull the user away from a new pane or prompt.
+    if (mode() === "reader") setMode("tree")
+    notice("Opening in the default app…")
+    try {
+      await openInDefaultApp(file, root, signal)
+      if (!stopped && !signal?.aborted) notice("Sent to the default app")
+    } catch (error) {
+      if (!stopped && !signal?.aborted) notice(error instanceof Error ? error.message : "Could not open file")
+    }
   }
   function gitRefresh(fetch: boolean | "force" = true) {
     if (gitJob && !gitJob.signal.aborted && fetch !== "force") return
@@ -402,6 +599,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     })
   }
   async function changeRoot(dir: string, up = false, show = false) {
+    setMarks(new Set<string>())
     const previous = tree.root()
     steps++
     recentSyntax = undefined
@@ -412,9 +610,10 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     select(undefined)
     focus("tree")
     await tree.change(dir, show ? [previous] : [], up ? previous : "")
-    previewSelected(true)
+    previewSelected({ immediate: true })
   }
   // Incoming events are local invalidations. Only entry and r fetch from a remote.
+  let changedMedia: string | undefined
   onCleanup(
     ctx.data.on("filesystem.changed", (event) => {
       if (edit() || stopped) return
@@ -422,16 +621,21 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
       const changed = resolve(event.location?.directory ?? base, event.data.file)
       if (recentSyntax?.file.path === changed) recentSyntax = undefined
       const parent = dirname(changed)
+      if (visibleRows().some((row) => row.folder && row.path === parent)) checkFolders((n) => n + 1)
       if (parent !== tree.root() && !tree.expanded().has(parent) && changed !== path()) return
       cache.delete(changed)
+      if (changed === path() && hasThumbnail(changed)) changedMedia = changed
       clearTimeout(changedTimer)
       changedTimer = setTimeout(() => {
         if (stopped || edit()) return
         void tree.refresh()
         gitRefresh(false)
-        if (path() && !cache.has(path())) {
+        // A change to a neighbouring file should not jump a PDF back to page one.
+        const reload = hasThumbnail(path()) ? changedMedia === path() : !cache.has(path())
+        changedMedia = undefined
+        if (path() && reload) {
           if (mark()) notice("File changed · r reloads after selection")
-          else preview(path(), true, point(), true)
+          else preview(path(), { immediate: true, dest: point(), keep: true })
         }
       }, 200)
     }),
@@ -441,7 +645,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     recentSyntax = undefined
     void tree.refresh()
     gitRefresh("force")
-    if (path()) preview(path(), true, point(), true)
+    if (path()) preview(path(), { immediate: true, dest: point(), keep: true })
     notice("Refreshing…")
   }
   onMount(async () => {
@@ -457,8 +661,8 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
           .find((row) => !row.folder && !row.link)?.name,
     )
     if (saved?.file && tree.root() === saved.root)
-      preview(saved.file, true, { row: saved.row, col: saved.col }, true)
-    else previewSelected(true)
+      preview(saved.file, { immediate: true, dest: { row: saved.row, col: saved.col }, keep: true })
+    else previewSelected({ immediate: true })
   })
   createEffect(() => {
     const n = tree.index(),
@@ -504,7 +708,150 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     select(undefined)
     focus(pane)
   }
+  function toggleMark(file?: string) {
+    if (!file || busy()) return
+    if (staged()) {
+      notice("Esc cancels staging before selecting")
+      return
+    }
+    const next = marks()
+    if (!next.delete(file)) next.add(file)
+    setMarks(next)
+    say("")
+  }
+  function targets() {
+    const item = tree.current()
+    return marks().size ? [...marks()] : item ? [item.path] : []
+  }
+  function destination() {
+    const row = tree.current()
+    return !row ? tree.root() : row.folder ? row.path : dirname(row.path)
+  }
+  function fileCommand(key: string) {
+    if (busy()) {
+      if (key === "u" && busy() === "Trashing…") undoRequested = true
+      else notice("File operation in progress")
+      return
+    }
+    const root = tree.root(),
+      paths = targets(),
+      dir = destination()
+    say("")
+    if (key === "pp") {
+      if (marks().size) return notice("Esc clears marks before pasting")
+      const batch = staged()
+      if (!batch) return notice("Use yy to copy or dd to cut first")
+      void perform(batch.action === "copy" ? "Copying" : "Moving", async () => {
+        await transfer(batch, root, dir)
+        stage(undefined)
+      })
+      return
+    }
+    if (staged()) return notice("Paste with pp or cancel with Esc first")
+    if (key === "u") {
+      const last = deletions.get(id)
+      if (!last?.length) return notice("Nothing to undo")
+      const count = last.length
+      void perform(
+        "Restoring",
+        async () => {
+          await restore(last)
+          deletions.delete(id)
+        },
+        "Restored " + count + (count === 1 ? " item" : " items"),
+      )
+      return
+    }
+    if (!paths.length && key !== "a" && key !== "A") return notice("Choose an item")
+    if (key === "yy" || key === "dd") {
+      stage({ action: key === "yy" ? "copy" : "move", root, paths })
+      setMarks(new Set<string>())
+      return
+    }
+    if (key === "delete") {
+      const undo: Receipt[] = []
+      void perform(
+        "Trashing",
+        async () => {
+          try {
+            await trash({ root, paths }, undo)
+          } finally {
+            if (undo.length) {
+              deletions.delete(id)
+              if (deletions.size >= 32) deletions.delete(deletions.keys().next().value!)
+              deletions.set(id, undo)
+            } else undoRequested = false
+          }
+        },
+        paths.length + (paths.length === 1 ? " item" : " items") + " moved to Wastebasket · u Undo",
+      )
+      return
+    }
+    if (key === "cw" && paths.length !== 1) return notice("Rename one item at a time")
+    const actions: Record<string, Action> = { cw: "rename", a: "file", A: "folder" }
+    const action = actions[key]
+    if (!action) return
+    rename(action === "rename" ? basename(paths[0]) : "")
+    modal({ root, paths, action, dir })
+  }
+  async function perform(title: string, work: () => Promise<string | void>, success?: string) {
+    doing(title + "…")
+    const initial = path()
+    try {
+      const result = await work()
+      if (stopped) return
+      setMarks(new Set<string>())
+      if (path() && path() === initial && !edit() && !mark()) {
+        const previous = path()
+        const missing = await version(previous).then(
+          () => false,
+          () => true,
+        )
+        if (!stopped && missing && previous === path() && !edit() && !mark()) {
+          stopRead()
+          showPath("")
+          source(undefined)
+          fail("")
+        }
+      }
+      if (!stopped) notice(success ?? (result ? "Done · " + basename(result) : title + " complete"))
+    } catch (error) {
+      if (!stopped) notice(error instanceof Error ? error.message : "File operation failed")
+    } finally {
+      doing("")
+      if (!stopped) {
+        invalidatePaths()
+        cache.clear()
+        recentSyntax = undefined
+        gitRefresh(false)
+        void tree.refresh()
+        if (path() && !edit() && !mark()) preview(path(), { immediate: true, keep: true, dest: point() })
+        if (undoRequested) {
+          undoRequested = false
+          fileCommand("u")
+        }
+      }
+    }
+  }
+  function dialogKey(key: string, ch: string) {
+    const d = dialog()!
+    if (key === "escape" || key === "ctrl+c") {
+      modal(undefined)
+      return
+    }
+    if (key === "return") {
+      const value = name()
+      if (!value.trim()) return
+      modal(undefined)
+      if (d.action === "rename") void perform("Renaming", () => renameItem(d.root, d.paths[0], value))
+      else void perform("Creating", () => create(d.root, d.dir, value, d.action === "folder"))
+    } else if (key === "ctrl+u") rename("")
+    else if (key === "backspace") rename((s) => Array.from(s).slice(0, -1).join(""))
+    else if (ch) rename((s) => (s + ch).slice(0, 255))
+  }
   function tab(back = false) {
+    if (!back && mode() === "tree" && marks().size) return setMode("prompt")
+    if (!back && mode() === "tree") pendingPreview?.()
     setMode(nextPane(mode(), back))
   }
   function saveDraft(value: string) {
@@ -512,12 +859,20 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     if (value) drafts.set(id, value)
     else drafts.delete(id)
   }
+  const sendFromHome = homeSender(ctx, sessionDir, () => !stopped && panel.focused)
   async function send() {
     if (!draft().trim() || pending.has(id)) return
     pending.add(id)
     sendingNow(true)
     try {
-      await submit(ctx, id, sessionDir, draft())
+      const text = question(draft(), base, [...marks()])
+      if (!sessionID) {
+        const created = await sendFromHome(text)
+        saveDraft("")
+        if (!stopped && panel.focused) ctx.ui.router.navigate({ type: "session", sessionID: created })
+        return
+      }
+      await submit(ctx, sessionID, sessionDir, text)
       saveDraft("")
       if (!stopped && ctx.ui.panel.current()?.sessionID === id) panel.close()
     } catch {
@@ -548,7 +903,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
   async function editFile() {
     const s = src()
     if (!s || mark() || edit()) return
-    if (ctx.data.session.status(id) === "running") {
+    if (working()) {
       notice("Agent working · wait before editing")
       return
     }
@@ -557,8 +912,22 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
         notice("File changed · r to reload before editing")
         return
       }
-      if (stopped || s !== src() || mode() !== "reader" || overlay() || help() || location() !== sessionDir)
+      if (
+        stopped ||
+        s !== src() ||
+        mode() !== "reader" ||
+        overlay() ||
+        help() ||
+        edit() ||
+        mark() ||
+        working() ||
+        location() !== sessionDir
+      )
         return
+      say("")
+      // The tree can be on a folder while the reader still shows a file.
+      if (tree.current()?.path !== s.path) void tree.reveal(s.path)
+      rememberScroll()
       editing({ file: s.path, line: point().row + 1 })
     } catch {
       notice("File unavailable")
@@ -566,15 +935,20 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
   }
   function finishEdit(message: string) {
     const file = edit()?.file
-    editing(undefined)
+    batch(() => {
+      setMode("tree")
+      setRaw(false)
+      source(undefined)
+      editing(undefined)
+    })
     if (!file || stopped) return
     invalidatePaths()
     cache.delete(file)
     if (recentSyntax?.file.path === file) recentSyntax = undefined
-    preview(file, true, point(), true)
+    preview(file, { immediate: true, dest: point(), keep: true })
     void tree.refresh()
     gitRefresh(false)
-    notice(message)
+    if (message) notice(message)
   }
 
   const pickerTitle = () =>
@@ -651,7 +1025,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     }
     onCleanup(search(root, q, kind === "grep", tree.hidden(), results, paths))
   })
-  function accept() {
+  function accept(readOnly = false) {
     const kind = overlay(),
       q = query()
     if (closeCommand()) {
@@ -668,6 +1042,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
           ask("grep")
           break
         case "wrap":
+          setRaw(true)
           setWrap(!wrap())
           break
         case "root":
@@ -676,6 +1051,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
         default:
           if (/^\d+$/.test(q)) {
             setMode("reader")
+            setRaw(true)
             position({ row: Number(q) - 1, col: 0 }, true)
           } else notice("Use :q, :root, :wrap, :grep or a line number")
       }
@@ -687,8 +1063,9 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     if (kind === "find") {
       if (mode() === "tree") {
         tree.select(hit.path)
-        previewSelected(true)
+        previewSelected({ activate: "open" })
       } else {
+        setRaw(true)
         remember(q)
         position(hit, true)
       }
@@ -697,7 +1074,11 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     steps++
     void tree.reveal(hit.path)
     setMode("reader")
-    preview(hit.path, true, hit)
+    preview(hit.path, {
+      immediate: true,
+      activate: readOnly ? undefined : kind === "file" ? "edit" : "open",
+      dest: hit,
+    })
     if (kind === "grep") remember(q)
   }
   function nextMatch(direction: number) {
@@ -712,6 +1093,13 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     const s = src()
     if (!s) return
     const { row, col } = point()
+    if (rendered() && documentView && !documentView.isDestroyed) {
+      const by = key === "j" || key === "down" ? 1 : key === "k" || key === "up" ? -1 : pageStep(key, rows())
+      if (by) return documentView.scrollBy(by * n)
+      if (key === "gg" || key === "G")
+        return documentView.scrollTo(key === "gg" ? 0 : documentView.scrollHeight)
+      if (key !== "return" && key !== "e") return
+    }
     switch (key) {
       case "V":
       case "v":
@@ -725,6 +1113,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
       case "N":
         nextMatch(key === "n" ? 1 : -1)
         return
+      case "return":
       case "e":
         void editFile()
         return
@@ -737,6 +1126,24 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
   function browse(key: string, n: number) {
     const item = tree.current()
     switch (key) {
+      case " ":
+      case "space":
+        if (item && !item.link && !busy() && !staged()) {
+          toggleMark(item.path)
+          move(tree.index() + 1)
+        } else if (item?.link) notice("Links are not supported")
+        else if (staged()) notice("Esc cancels staging before selecting")
+        break
+      case "yy":
+      case "dd":
+      case "pp":
+      case "cw":
+      case "a":
+      case "A":
+      case "u":
+      case "delete":
+        fileCommand(key)
+        break
       case "j":
       case "down":
         move(tree.index() + n)
@@ -752,10 +1159,10 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
         move(tree.rows().length - 1)
         break
       case "pageup":
-        move(tree.index() - treeRows())
-        break
       case "pagedown":
-        move(tree.index() + treeRows())
+      case "ctrl+d":
+      case "ctrl+u":
+        move(tree.index() + pageStep(key, treeRows()) * n)
         break
       case "h":
       case "left":
@@ -775,7 +1182,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
         if (item?.folder) void changeRoot(item.path)
         else notice("Choose a folder first")
         break
-      case "u":
+      case "backspace":
       case "U":
         void changeRoot(dirname(tree.root()), true, key === "U")
         break
@@ -788,7 +1195,8 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
         break
     }
   }
-  const kind = () => overlay() ?? (mark() ? "visual" : mode())
+  const kind = () =>
+    overlay() ?? (mark() ? "visual" : mode() === "reader" && rendered() ? "markdown" : mode())
   const guide = createMemo(() => hints(kind()))
   const helpSize = () => Math.max(2, Math.min(rows() - (narrow() ? 1 : 4), 14))
   function showHelp() {
@@ -800,10 +1208,20 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     if (help()) explain(false)
     else if (overlay()) dismiss()
     else if (mark()) select(undefined)
-    else if (mode() === "prompt") setMode("reader")
-    else leave()
+    else if (mode() === "prompt") setMode(marks().size ? "tree" : "reader")
+    else if (marks().size) {
+      setMarks(new Set<string>())
+      say("")
+    } else if (staged()) {
+      stage(undefined)
+      say("")
+    } else leave()
   }
   function pasteText(text: string) {
+    if (dialog()) {
+      rename((s) => (s + label(text)).slice(0, 255))
+      return
+    }
     if (overlay()) {
       update((q) => (q + label(text)).slice(0, 1024))
       choose(0)
@@ -827,6 +1245,11 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
       editor?.handleKeyPress(e)
       return
     }
+    if (dialog()) {
+      if (!e.repeated || ["up", "down", "backspace"].includes(e.name))
+        dialogKey(keyName(e), e.ctrl || e.meta ? "" : character(e))
+      return
+    }
     if (isToggleKey(e)) {
       if (!e.repeated) leave()
       return
@@ -844,16 +1267,37 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     }
     if (help()) {
       const by =
-        key === "j" || key === "down"
-          ? 1
-          : key === "k" || key === "up"
-            ? -1
-            : key === "pagedown"
-              ? helpSize()
-              : key === "pageup"
-                ? -helpSize()
-                : 0
+        key === "j" || key === "down" ? 1 : key === "k" || key === "up" ? -1 : pageStep(key, helpSize())
       turn((p) => clamp(p + by, 0, guide().length - helpSize()))
+      return
+    }
+    if (key === "return" && e.repeated) return
+    const pickerKind = overlay()
+    const browsing = !pickerKind && mode() !== "prompt" && !mark()
+    if (browsing && key === "m" && !e.meta && !e.option && canRender(src())) {
+      rememberScroll()
+      if (!e.repeated) setRaw(!raw())
+      seq("")
+      return
+    }
+    if ((key === "left" || key === "right") && !e.meta && !e.option && !e.shift) {
+      const flip =
+        pickerKind === "file"
+          ? resultPage
+          : browsing && (mode() === "reader" || tree.current()?.path === path())
+            ? treePage
+            : undefined
+      if (flip) {
+        seq("")
+        flip(key === "right" ? 1 : -1)
+        return
+      }
+    }
+    if (
+      (key === "ctrl+o" && ((pickerKind && pickerKind !== "command" && !closeCommand()) || browsing)) ||
+      (key === "o" && browsing && !e.meta && !e.option && !e.super && !e.hyper)
+    ) {
+      if (!e.repeated) void openExternally()
       return
     }
     if ((overlay() || mode() === "prompt") && key === "ctrl+v") {
@@ -866,6 +1310,26 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
       return
     }
     if (overlay()) {
+      const step = pageStep(key, maxHits())
+      if (overlay() !== "command" && step) {
+        choose((i) => clamp(i + step, 0, result().items.length - 1))
+        return
+      }
+      if (overlay() === "file" && key === "ctrl+t") {
+        const hit = result().items[choice()]
+        if (hit) {
+          toggleMark(hit.path)
+          choose((i) => Math.min(i + 1, result().items.length - 1))
+        }
+        return
+      }
+      if (overlay() === "file" && key === "tab") {
+        if (marks().size) {
+          dismiss()
+          setMode("prompt")
+        } else accept(true)
+        return
+      }
       switch (key) {
         case "return":
           accept()
@@ -875,6 +1339,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
           choose(0)
           break
         case "ctrl+u":
+        case "ctrl+w":
           update("")
           choose(0)
           break
@@ -900,6 +1365,10 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     }
     if (mode() === "prompt") {
       if (sending()) return
+      if (key === "ctrl+u" && marks().size) {
+        setMarks(new Set<string>())
+        return
+      }
       if (key === "return" && !e.shift) {
         if (!e.repeated) {
           if (input?.plainText === "/sge") {
@@ -933,7 +1402,12 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
       refresh()
       return
     }
-    if (e.meta || e.option) return
+    if (
+      e.meta ||
+      e.option ||
+      (e.repeated && mode() === "tree" && ["d", "p", "y", "a", "A", "delete", "u"].includes(key))
+    )
+      return
     clearTimeout(keyTimer)
     const binding = command(sequence(), key, mode(), !!mark())
     if (binding.pending !== undefined) {
@@ -942,6 +1416,10 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
       return
     }
     seq("")
+    if (mode() === "reader" && key === "return" && !e.repeated && picture()) {
+      void openExternally()
+      return
+    }
     if (mode() === "tree") browse(binding.action, binding.count)
     else navigate(binding.action, binding.count)
   }
@@ -953,8 +1431,13 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     keys.off("paste", onPaste)
   })
 
+  const fileListWidth = () => (narrow() ? panel.width : clamp(Math.round(panel.width * 0.39), 28, 66))
+  const fileListHeight = () => Math.max(4, Math.floor((rows() + 1) * 0.42))
+  const maxHits = () =>
+    overlay() === "file"
+      ? Math.max(1, narrow() ? fileListHeight() - 3 : rows() - 2)
+      : Math.max(1, Math.min(9, rows() - 5))
   const start = () => Math.max(0, Math.min(choice() - 2, result().items.length - maxHits()))
-  const maxHits = () => Math.max(1, Math.min(9, rows() - 5))
   const lineColors = createMemo(() => {
     const p = point().row,
       anchor = mark()?.row ?? p
@@ -1010,6 +1493,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     wrap()
     void panel.width
     highlighted()
+    rendered()
     mode()
     mark()
     edit()
@@ -1020,7 +1504,9 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     }, 0)
   })
   function clickCode(event: MouseEvent, drag = false) {
-    if (help() || overlay() || edit() || !code) return
+    if (dialog() || help() || overlay() || edit()) return
+    if (rendered()) return setMode("reader")
+    if (!code || code.isDestroyed) return
     const idx = Math.max(0, event.y - code.y + code.scrollY)
     const row = wrap() ? (code.lineInfo.lineSources[idx] ?? idx) : idx
     if (!drag) setMode("reader")
@@ -1033,7 +1519,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
   let lastClick = 0,
     lastPath = ""
   function clickTree(i: number) {
-    if (help() || overlay() || edit()) return
+    if (dialog() || help() || overlay() || edit()) return
     const item = tree.rows()[i]
     if (!item) return
     const double = lastPath === item.path && performance.now() - lastClick < 350
@@ -1045,35 +1531,238 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
     if (item.folder || double) open()
   }
   const info = () =>
-    src()
-      ? (plain() ? "Plain text" : (src()?.language ?? "Plain text")) +
-        (src()?.partial ? " · partial" : "") +
-        "  " +
-        (point().row + 1) +
-        ":" +
-        (point().col + 1) +
-        "/" +
-        src()!.lines.length
-      : ""
+    picture()
+      ? mediaInfo(path(), picture()!)
+      : src()
+        ? rendered()
+          ? "Markdown"
+          : (plain() ? "Plain text" : languageName(src()!)) +
+            (src()?.partial ? " · partial" : "") +
+            "  " +
+            (point().row + 1) +
+            ":" +
+            (point().col + 1) +
+            "/" +
+            src()!.lines.length
+        : ""
   const gitText = () => [git()?.branch, git()?.note].filter(Boolean).join(" · ")
   const readerPath = () => (path() ? label(relative(tree.root(), path())) : "Preview")
   const directoryName = () => label(ctx.ui.format.path(tree.root()))
   const sessionHint = () => (tree.root() === base ? "" : "  ·  Agent " + label(ctx.ui.format.path(base)))
-  const statusText = () =>
-    help()
-      ? "↑ ↓ Scroll   Esc Back"
-      : edit()
-        ? "Vim owns keyboard   :q Return"
-        : overlay()
-          ? "↑ ↓ Move   Enter Choose   Esc Cancel"
-          : mode() === "prompt"
-            ? "Enter Send & close   Ctrl+V Paste   Esc Back"
-            : mark()
-              ? "y Copy   Esc Cancel"
-              : mode() === "reader"
-                ? "V Select   yy Copy   / Find   e Vim   Tab Prompt   Esc Close"
-                : "Enter Open   Ctrl+P Files   :grep Text   Tab Reader   Esc Close"
-  const blocked = () => !!(help() || overlay() || edit())
+  const footer = createMemo(() => {
+    if (help()) return ["↑↓ Scroll", "Ctrl+D/U Half page", "Esc Back"]
+    if (edit()) return ["i Insert", "Esc Normal", ":q Tree", ":w Save", ":wq Save & quit"]
+    if (overlay() === "command") return ["Enter Run", "Esc Cancel"]
+    if (overlay() === "file")
+      return ["↑↓ Preview", "Enter Open", marks().size ? "Tab Ask" : "Tab Read", "Ctrl+T Select", "Esc Back"]
+    if (overlay()) return ["↑↓ Move", "Enter Choose", "Ctrl+O Default app", "Esc Cancel"]
+    if (mode() === "prompt")
+      return [sessionID ? "Enter Send & close" : "Enter Start new session", "Ctrl+V Paste", "Esc Back"]
+    if (mark()) return ["y Copy", "Esc Cancel"]
+    const markdown = canRender(src()) ? [raw() ? "m Render" : "m Source"] : []
+    if (mode() === "reader") {
+      if (rendered()) return ["j/k Scroll", "m Source", "Enter Edit", "Shift+Tab Tree", "Tab Ask"]
+      if (!src()) return ["Shift+Tab Tree", "Tab Ask", "Esc Close"]
+      return ["V Select", "yy Copy", "/ Find", "Enter Edit", ...markdown, "Tab Ask"]
+    }
+    if (marks().size) return ["Tab Ask", "yy Copy", "dd Cut", "Del Wastebasket", "Esc Clear"]
+    if (staged()) return ["pp Paste here", "Esc Cancel"]
+    const editing = src() && tree.current()?.path === path() && !working()
+    return [
+      editing ? "Enter Edit" : "Enter Open",
+      "Tab Read",
+      ...markdown,
+      "Space Select",
+      "Ctrl+P Files",
+      "Esc Close",
+    ]
+  })
+  function Document(props: { file: Source; primary?: boolean }) {
+    return (
+      <scrollbox
+        width="100%"
+        height="100%"
+        scrollX={false}
+        ref={(el) => {
+          if (!props.primary) return
+          documentView = el
+          // The rendered document and source have different line wrapping.
+          // Restore the rendered offset only after its new layout exists.
+          const offset = documentTop
+          if (offset)
+            ctx.renderer.once("frame", () => {
+              if (!el.isDestroyed && el === documentView) el.scrollTo(offset)
+            })
+        }}
+        contentOptions={{ paddingX: 2, paddingY: 1 }}
+      >
+        <markdown
+          content={props.file.display}
+          syntaxStyle={highlighted()}
+          fg={t().text.base}
+          conceal={true}
+          concealCode={false}
+          streaming={false}
+          tableOptions={{ borderColor: t().border.base, wrapMode: "word" }}
+        />
+      </scrollbox>
+    )
+  }
+  const markedLabel = createMemo(() => {
+    const list = marks()
+    const first: string[] = []
+    for (const file of list) {
+      first.push(file)
+      if (first.length === 6) break
+    }
+    return (
+      list.size +
+      " selected · " +
+      first.map((p) => label(relative(tree.root(), p))).join("   ") +
+      (list.size > 6 ? " …" : "")
+    )
+  })
+  function resultName(file: string) {
+    const text = label(relative(tree.root(), file))
+    return overlay() === "file" ? short(text, fileListWidth() - 7) : text
+  }
+  function ResultRows() {
+    return (
+      <Index each={result().items.slice(start(), start() + maxHits())}>
+        {(hit, i) => (
+          <box
+            height={1}
+            backgroundColor={choice() === start() + i ? active() : bg()}
+            onMouseDown={() => {
+              if (!help()) {
+                choose(start() + i)
+                accept()
+              }
+            }}
+          >
+            <text truncate fg={choice() === start() + i ? accent() : t().text.base}>
+              {(choice() === start() + i ? "▸ " : "  ") +
+                (marks().has(hit().path) ? "✓ " : "") +
+                resultName(hit().path) +
+                (hit().detail ? ":" + (hit().row + 1) + "  " + hit().detail : "")}
+            </text>
+          </box>
+        )}
+      </Index>
+    )
+  }
+
+  // A result is a tentative selection. Keep the original reader, selection,
+  // cursor and expanded directories untouched until Enter commits a result.
+  function ResultPreview(props: { file: string }) {
+    const file = props.file
+    const root = tree.root()
+    const [image, setImage] = createSignal<Thumbnail>()
+    const [snippet, setSnippet] = createSignal<Source>()
+    const [message, setMessage] = createSignal("Loading…")
+    const controller = new AbortController()
+    const signal = controller.signal
+    const unavailable = () => {
+      setImage(undefined)
+      setMessage(thumbnailError(file))
+    }
+    async function loadText() {
+      try {
+        const source = await readSource(file, root, signal, 32 * 1024)
+        if (!signal.aborted) setSnippet(source)
+      } catch (error) {
+        if (signal.aborted) return
+        setMessage(error instanceof UnsupportedPreview ? error.message : "Preview unavailable")
+      }
+    }
+    // Only the settled result may request a decoder or syntax work.
+    if (hasThumbnail(file)) {
+      resultPage = thumbnails.watch(
+        file,
+        root,
+        signal,
+        () =>
+          narrow()
+            ? pixels(panel.width, rows() - fileListHeight())
+            : pixels(panel.width - fileListWidth() - 1, rows()),
+        setImage,
+        unavailable,
+        45,
+      )
+    } else {
+      const task = setTimeout(loadText, 45)
+      onCleanup(() => clearTimeout(task))
+    }
+    onCleanup(() => {
+      resultPage = undefined
+      controller.abort()
+    })
+    return (
+      <box
+        flexGrow={1}
+        minHeight={0}
+        minWidth={0}
+        overflow="hidden"
+        backgroundColor={t().background.base}
+        onMouseScroll={(e) => {
+          if (!resultPage || help()) return
+          e.stopPropagation()
+          resultPage(Math.sign(wheel(e)))
+        }}
+      >
+        <box height={1} paddingX={1} gap={1} flexDirection="row" backgroundColor={bg()}>
+          <box flexGrow={1} minWidth={0}>
+            <text truncate fg={t().text.base}>
+              {label(relative(root, file))}
+            </text>
+          </box>
+          <text fg={dim()}>
+            {image() ? mediaInfo(file, image()!) : snippet() ? languageName(snippet()!) : ""}
+          </text>
+        </box>
+        <box flexGrow={1} minHeight={0} overflow="hidden">
+          <Show when={image()}>
+            <image
+              width="100%"
+              height="100%"
+              fit="fit"
+              protocol="auto"
+              onError={unavailable}
+              source={image()?.bytes}
+            />
+          </Show>
+          <Show when={snippet()} keyed>
+            {(data) =>
+              canRender(data) ? (
+                <Document file={data} />
+              ) : (
+                <line_number width="100%" height="100%" fg={dim()} paddingRight={2}>
+                  <code
+                    width="100%"
+                    height="100%"
+                    selectable={false}
+                    filetype={data.language}
+                    onHighlight={withFallback}
+                    onChunks={fallbackFor(data)}
+                    syntaxStyle={highlighted()}
+                    fg={t().text.base}
+                    content={data.display.slice(0, 16384)}
+                    wrapMode="none"
+                    conceal={false}
+                  />
+                </line_number>
+              )
+            }
+          </Show>
+          <Show when={!image() && !snippet()}>
+            <text fg={dim()}>{" " + message()}</text>
+          </Show>
+        </box>
+      </box>
+    )
+  }
+
+  const blocked = () => !!(dialog() || help() || overlay() || edit())
   return (
     <box flexGrow={1} width="100%" minHeight={0} backgroundColor={t().background.base}>
       <box height={1} flexDirection="row" backgroundColor={bg()} paddingX={1} gap={2}>
@@ -1123,34 +1812,52 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
               when={tree.rows().length}
               fallback={<text fg={dim()}>{tree.loading() ? "Reading…" : "Empty folder"}</text>}
             >
-              <Index each={tree.rows().slice(tree.offset(), tree.offset() + treeRows())}>
+              <Index each={visibleRows()}>
                 {(row, i) => {
+                  const hint = () => (row().folder ? hintsByPath().get(row().path) : undefined)
+                  const checked = () => marks().has(row().path)
                   const picked = () => tree.index() === tree.offset() + i
                   const status = () => git()?.status.get(row().path)
                   return (
                     <box
                       flexDirection="row"
                       height={1}
-                      backgroundColor={picked() ? active() : bg()}
+                      backgroundColor={picked() ? active() : checked() ? t().background.base : bg()}
                       onMouseDown={() => clickTree(tree.offset() + i)}
                     >
-                      <text fg={picked() ? accent() : dim()}>
-                        {(picked() ? "▎" : " ") +
-                          " ".repeat(Math.min(2 * row().depth, Math.floor(left() / 3)))}
+                      <text fg={checked() ? green() : picked() ? accent() : dim()}>
+                        {(checked() ? "✓" : picked() ? "▎" : " ") +
+                          " ".repeat(1 + Math.min(2 * row().depth, Math.floor(left() / 3)))}
                       </text>
-                      <text fg={row().folder ? t().syntax.keyword : row().link ? dim() : t().syntax.type}>
+                      <text
+                        fg={
+                          hint() || row().link ? dim() : row().folder ? t().syntax.keyword : t().syntax.type
+                        }
+                      >
                         {row().link
                           ? "↗ "
                           : row().folder
-                            ? tree.expanded().has(row().path)
-                              ? "▾ "
-                              : "▸ "
-                            : icon(row().name)}
+                            ? hint() === "empty"
+                              ? "○ "
+                              : hint() === "filtered"
+                                ? "◐ "
+                                : tree.expanded().has(row().path)
+                                  ? "▼ "
+                                  : "▶ "
+                            : "  "}
                       </text>
-                      <box flexGrow={1} minWidth={0} paddingLeft={1}>
+                      <box flexGrow={1} minWidth={0}>
                         <text
                           truncate
-                          fg={picked() ? t().text.base : row().folder ? accent() : t().text.base}
+                          fg={
+                            hint()
+                              ? dim()
+                              : picked()
+                                ? t().text.base
+                                : row().folder
+                                  ? accent()
+                                  : t().text.base
+                          }
                         >
                           {label(row().name)}
                         </text>
@@ -1198,7 +1905,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
                 {readerPath()}
               </text>
             </box>
-            <text fg={dim()}>{edit() ? ":q Return" : info()}</text>
+            <text fg={dim()}>{edit() && src() ? languageName(src()!) : info()}</text>
           </box>
           <box
             ref={(el) => (reader = el)}
@@ -1210,9 +1917,9 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
               if (src()) position(point())
             }}
             onMouseScroll={(e) => {
-              if (!blocked()) {
-                scrollReader(clamp(top() + wheel(e), 0, (src()?.lines.length ?? 0) - rows()))
-              }
+              if (blocked() || rendered()) return
+              if (treePage) treePage(Math.sign(wheel(e)))
+              else scrollReader(clamp(top() + wheel(e), 0, (src()?.lines.length ?? 0) - rows()))
             }}
             onMouseDown={(e) => clickCode(e)}
             onMouseDrag={(e) => clickCode(e, true)}
@@ -1225,54 +1932,79 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
                   when={src()}
                   keyed
                   fallback={
-                    <box padding={2} gap={1}>
-                      <text fg={accent()}>{error() ? label(error()) : "Choose a file to preview"}</text>
-                      <text fg={dim()}>Ctrl+P Find a file</text>
-                      <text fg={dim()}>:grep Search file contents</text>
-                      <text fg={dim()}>? Keyboard shortcuts</text>
-                    </box>
+                    <Show
+                      when={picture()}
+                      fallback={
+                        <box padding={2} gap={1}>
+                          <text fg={accent()}>{error() ? label(error()) : "Choose a file to preview"}</text>
+                          <Show when={path() && error() && error() !== "Loading…"}>
+                            <text fg={dim()}>o Open in the default app</text>
+                          </Show>
+                          <text fg={dim()}>Ctrl+P Find a file</text>
+                          <text fg={dim()}>:grep Search file contents</text>
+                          <text fg={dim()}>? Keyboard shortcuts</text>
+                        </box>
+                      }
+                    >
+                      <image
+                        visible={overlay() !== "file"}
+                        width="100%"
+                        height="100%"
+                        fit="fit"
+                        protocol="auto"
+                        onError={() => {
+                          showPicture(undefined)
+                          fail(thumbnailError(path()))
+                        }}
+                        source={picture()?.bytes}
+                      />
+                    </Show>
                   }
                 >
                   {(file) => (
-                    <line_number
-                      width="100%"
-                      height="100%"
-                      fg={dim()}
-                      paddingRight={2}
-                      lineColors={lineColors()}
-                      lineSigns={new Map([[point().row, { before: "▸", beforeColor: accent() }]])}
-                    >
-                      <code
-                        ref={(el) => {
-                          code = el
-                        }}
+                    <Show when={!rendered()} fallback={<Document file={file} primary />}>
+                      <line_number
                         width="100%"
                         height="100%"
-                        filetype={deferSyntax() ? undefined : file.language}
-                        content={file.display}
-                        selectionBg={t().syntax.function}
-                        selectionFg={t().background.base}
-                        onSizeChange={() => {
-                          clearTimeout(paintTimer)
-                          paintTimer = setTimeout(syncCode, 0)
-                        }}
-                        fg={t().text.base}
-                        syntaxStyle={highlighted()}
-                        conceal={false}
-                        selectable={false}
-                        wrapMode={wrap() ? "char" : "none"}
-                        onHighlight={(tokens) => {
-                          if (src() === file) {
-                            unstyled(tokens.length === 0)
-                            // OpenTUI replaces the text buffer when it applies these tokens.
-                            // Restore the viewport after that replacement.
+                        fg={dim()}
+                        paddingRight={2}
+                        lineColors={lineColors()}
+                        lineSigns={new Map([[point().row, { before: "▸", beforeColor: accent() }]])}
+                      >
+                        <code
+                          ref={(el) => {
+                            code = el
+                          }}
+                          width="100%"
+                          height="100%"
+                          filetype={deferSyntax() ? undefined : file.language}
+                          content={file.display}
+                          selectionBg={t().syntax.function}
+                          selectionFg={t().background.base}
+                          onSizeChange={() => {
                             clearTimeout(paintTimer)
                             paintTimer = setTimeout(syncCode, 0)
-                          }
-                          return tokens
-                        }}
-                      />
-                    </line_number>
+                          }}
+                          fg={t().text.base}
+                          syntaxStyle={highlighted()}
+                          conceal={false}
+                          selectable={false}
+                          wrapMode={wrap() ? "char" : "none"}
+                          onChunks={fallbackFor(file)}
+                          onHighlight={(native, context) => {
+                            const tokens = withFallback(native, context)
+                            if (src() === file) {
+                              unstyled(tokens.length === 0)
+                              // OpenTUI replaces the text buffer when it applies these tokens.
+                              // Restore the viewport after that replacement.
+                              clearTimeout(paintTimer)
+                              paintTimer = setTimeout(syncCode, 0)
+                            }
+                            return tokens
+                          }}
+                        />
+                      </line_number>
+                    </Show>
                   )}
                 </Show>
               }
@@ -1283,8 +2015,75 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
             </Show>
           </box>
         </box>
+        <Show when={overlay() === "file"}>
+          <box
+            position="absolute"
+            top={0}
+            left={0}
+            width="100%"
+            height="100%"
+            backgroundColor={t().background.base}
+            flexDirection={narrow() ? "column" : "row"}
+            onMouseScroll={(e) => {
+              if (!help()) choose((i) => clamp(i + (wheel(e) > 0 ? 1 : -1), 0, result().items.length - 1))
+            }}
+          >
+            <box
+              width={fileListWidth()}
+              height={narrow() ? fileListHeight() : "100%"}
+              paddingX={1}
+              backgroundColor={bg()}
+              overflow="hidden"
+            >
+              <box flexDirection="row" height={1} justifyContent="space-between">
+                <text fg={accent()}>
+                  <b>Find files</b>
+                </text>
+                <text fg={dim()}>
+                  {result().items.length ? choice() + 1 + "/" + result().items.length : ""}
+                </text>
+              </box>
+              <text height={1} truncate fg={t().text.base}>
+                {"› " + query() + "▏"}
+              </text>
+              <text height={1} truncate fg={dim()}>
+                {result().status}
+              </text>
+              <ResultRows />
+            </box>
+            <Show when={!narrow()}>
+              <box width={1} backgroundColor={t().border.base} />
+            </Show>
+            <Show
+              when={result().items[choice()]?.path}
+              keyed
+              fallback={
+                <box flexGrow={1} alignItems="center" justifyContent="center">
+                  <text fg={dim()}>Select a result to preview</text>
+                </box>
+              }
+            >
+              {(file) => <ResultPreview file={file} />}
+            </Show>
+          </box>
+        </Show>
       </box>
+      <Show when={marks().size > 0 || staged() || busy()}>
+        <box height={1} paddingX={1} backgroundColor={bg()}>
+          <text truncate fg={green()}>
+            {busy() ||
+              (marks().size
+                ? markedLabel()
+                : staged()?.paths.length +
+                  " ready to " +
+                  staged()?.action +
+                  " → " +
+                  label(relative(tree.root(), destination()) || "."))}
+          </text>
+        </box>
+      </Show>
       <box
+        visible={!edit()}
         height={mode() === "prompt" ? 3 : 1}
         flexDirection="row"
         paddingX={1}
@@ -1313,7 +2112,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
             focused={!help() && !sending()}
             textColor={t().text.base}
             focusedTextColor={t().text.base}
-            placeholder="Message this session…"
+            placeholder={sessionID ? "Message this session…" : "Start a new session…"}
             onContentChange={() => {
               if (input && !sending()) saveDraft(input.plainText)
             }}
@@ -1321,25 +2120,57 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
         </Show>
       </box>
       <box height={1} flexDirection="row" paddingX={1} gap={2}>
-        <text fg={t().syntax.keyword}>
+        <text flexShrink={0} fg={t().syntax.keyword}>
           <b>{edit() ? "VIM" : kind().toUpperCase()}</b>
         </text>
         <box flexGrow={1} minWidth={0}>
-          <text truncate fg={msg() ? t().syntax.number : dim()}>
-            {msg() || statusText()}
+          <text truncate fg={dim()}>
+            <Show when={!msg()} fallback={<span style={{ fg: t().syntax.number }}>{msg()}</span>}>
+              <Index each={footer()}>
+                {(item, i) => (
+                  <span>
+                    <span style={{ fg: accent() }}>{(i ? "   " : "") + item().split(" ")[0]}</span>
+                    {item().slice(item().indexOf(" "))}
+                  </span>
+                )}
+              </Index>
+            </Show>
           </text>
         </box>
         <text fg={green()}>{sequence()}</text>
         <text
+          flexShrink={0}
           fg={accent()}
           onMouseDown={() => {
-            if (!edit()) showHelp()
+            if (!edit() && !dialog()) showHelp()
           }}
         >
-          {edit() ? ":q" : help() ? "Esc Back" : mode() === "prompt" || overlay() ? "F1 Help" : "? Help"}
+          {edit() ? ":help" : help() ? "Esc Back" : mode() === "prompt" || overlay() ? "F1 Help" : "? Help"}
         </text>
       </box>
-      <Show when={overlay()}>
+      <Show when={dialog()} keyed>
+        {(d) => (
+          <box
+            position="absolute"
+            top={2}
+            left="5%"
+            width="90%"
+            backgroundColor={bg()}
+            border
+            borderColor={accent()}
+            paddingX={1}
+          >
+            <text truncate fg={accent()}>
+              {d.action === "rename"
+                ? "Rename " + label(relative(d.root, d.paths[0]))
+                : "New " + d.action + " in " + label(relative(d.root, d.dir) || ".")}
+            </text>
+            <text truncate>{name() + "▏"}</text>
+            <text fg={dim()}>Enter Confirm Ctrl+U Clear Esc Cancel</text>
+          </box>
+        )}
+      </Show>
+      <Show when={overlay() && overlay() !== "file"}>
         <box
           position="absolute"
           top={2}
@@ -1363,26 +2194,7 @@ function Workspace({ ctx, panel, base, sessionDir }: Props & { base: string; ses
             fallback={<text fg={dim()}>q Close grep Search root Reset wrap Toggle 42 Go to line</text>}
           >
             <text fg={dim()}>{closeCommand() ? "Enter Close Explorer" : result().status}</text>
-            <For each={result().items.slice(start(), start() + maxHits())}>
-              {(hit, i) => (
-                <box
-                  height={1}
-                  backgroundColor={choice() === start() + i() ? active() : bg()}
-                  onMouseDown={() => {
-                    if (!help()) {
-                      choose(start() + i())
-                      accept()
-                    }
-                  }}
-                >
-                  <text truncate fg={choice() === start() + i() ? accent() : t().text.base}>
-                    {(choice() === start() + i() ? "▸ " : "  ") +
-                      label(relative(tree.root(), hit.path)) +
-                      (hit.detail ? ":" + (hit.row + 1) + "  " + hit.detail : "")}
-                  </text>
-                </box>
-              )}
-            </For>
+            <ResultRows />
           </Show>
         </box>
       </Show>

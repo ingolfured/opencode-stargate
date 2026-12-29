@@ -1,6 +1,35 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { syntaxRules } from "../../dist/syntax.js"
+import { syntaxRules, withFallback } from "../../dist/syntax.js"
+
+test("a missing parser still colours structured text without changing its content or offsets", () => {
+  const content = 'SELECT "🪐", 42, true FROM users -- note\nkey="value"\ncall()'
+  const tokens = withFallback([], { content, filetype: "sql" })
+  assert.deepEqual(
+    tokens.map(([start, end, scope]) => [content.slice(start, end), scope]),
+    [
+      ["SELECT", "keyword"],
+      ['"🪐"', "string"],
+      [",", "punctuation"],
+      ["42", "number"],
+      [",", "punctuation"],
+      ["true", "boolean"],
+      ["FROM", "keyword"],
+      ["-- note", "comment"],
+      ["key", "property"],
+      ["=", "punctuation"],
+      ['"value"', "string"],
+      ["call", "function"],
+      ["(", "punctuation"],
+      [")", "punctuation"],
+    ],
+  )
+  assert.equal(withFallback(tokens, { content, filetype: "sql" }), tokens)
+  assert.deepEqual(withFallback([], { content, filetype: "markdown" }), [])
+  assert.deepEqual(withFallback([], { content, filetype: "" }), [])
+  assert.deepEqual(withFallback([], { content: content.repeat(2000), filetype: "sql" }), [])
+  assert.equal(withFallback([], { content: "=".repeat(5000), filetype: "ini" }).length, 4096)
+})
 function theme(mode) {
   const group = new Proxy({}, { get: (_, key) => mode + "-" + key })
   return {

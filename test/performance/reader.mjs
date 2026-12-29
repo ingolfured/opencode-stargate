@@ -7,7 +7,7 @@ import {
   tree,
   action,
   ctrlC,
-  enter,
+  tab,
   follow,
   painted,
   paste,
@@ -28,7 +28,7 @@ await sandbox(
     for (const [j, k] of sizes.entries()) {
       await sleep(150)
       const begin = performance.now()
-      const raw = await action(ui, "j" + enter, (s) => s.includes(examples[j].first))
+      const raw = await action(ui, "j" + tab, (s) => s.includes(examples[j].first))
       await follow(ui, painted(ui, k))
       const color = performance.now() - begin
       const lines = examples[j].text.split("\n")
@@ -61,9 +61,9 @@ await sandbox(
       }
       await action(ui, "\x1b[Z", /\bTREE\b/)
     }
-    const long = await action(ui, "j" + enter, /Line too long for preview/)
+    const long = await action(ui, "j" + tab, /Line too long for preview/)
     await action(ui, "\x1b[Z", /\bTREE\b/)
-    const binary = await action(ui, "j" + enter, /Binary file/)
+    const binary = await action(ui, "j" + tab, /Binary file/)
     const exit = await action(ui, esc, chat)
     record("guards", 1, { long, binary, exit, ...memory(ui) })
   },

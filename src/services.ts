@@ -1,8 +1,10 @@
 import { execFile, spawn } from "node:child_process"
+import { realpath } from "node:fs/promises"
 import { hostname } from "node:os"
 import { join, isAbsolute } from "node:path"
 import { promisify } from "node:util"
 import type { Context } from "@opencode/plugin/tui/context"
+import { inside, version } from "./files.js"
 const run = promisify(execFile)
 
 export async function local(ctx: Context) {
@@ -114,6 +116,43 @@ export async function refreshGit(
   }
 }
 
+export async function openInDefaultApp(file: string, root: string, signal?: AbortSignal) {
+  if (!isAbsolute(file) || !inside(root, file)) throw Error("Outside the browsing root")
+  await version(file)
+  const target = await realpath(file)
+  if (!inside(root, target)) throw Error("Outside the browsing root")
+
+  signal?.throwIfAborted()
+  const windows = process.platform === "win32"
+  const command = windows ? "powershell.exe" : process.platform === "darwin" ? "open" : "xdg-open"
+  // Pass the Windows path as data. Shell metacharacters in filenames are literal.
+  const args = windows
+    ? [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Start-Process -FilePath $env:STARGATE_OPEN_PATH -ErrorAction Stop",
+      ]
+    : [target]
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(command, args, {
+      detached: true,
+      stdio: "ignore",
+      env: windows ? { ...process.env, STARGATE_OPEN_PATH: target } : process.env,
+    })
+    child.once("error", (error: NodeJS.ErrnoException) => {
+      reject(
+        error.code === "ENOENT" ? Error(command + " is unavailable") : Error("Could not launch " + command),
+      )
+    })
+    child.once("exit", (code) => {
+      if (code === 0) resolve()
+      else reject(Error("The system could not open this file. Check its default app."))
+    })
+    child.unref()
+  })
+}
+
 function clipboard(write: boolean) {
   switch (process.platform) {
     case "darwin":
@@ -153,6 +192,38 @@ export async function submit(ctx: Context, id: string, dir: string, text: string
   )
     throw Error("Session changed")
   if (!text.trim()) throw Error("Empty message")
+  await deliver(ctx, id, text)
+}
+
+// Create only on an explicit send. If delivery fails, a manual retry from
+// the same view should address the same session, after rechecking its location.
+export function homeSender(ctx: Context, dir: string, active: () => boolean) {
+  let target: string | undefined
+  function check() {
+    const location = ctx.location
+    if (!active() || !location || location.workspaceID || location.directory !== dir)
+      throw Error("Location changed")
+  }
+  return async (text: string) => {
+    if (!text.trim()) throw Error("Empty message")
+    check()
+    const model = ctx.ui.model.current()
+    const session = target
+      ? await ctx.client.session.get({ sessionID: target })
+      : await ctx.client.session.create({
+          location: { directory: dir },
+          model: model && { providerID: model.providerID, id: model.modelID, variant: model.variant },
+        })
+    check()
+    if (!session.id || (target && target !== session.id) || session.location.directory !== dir)
+      throw Error("Session changed")
+    target = session.id
+    await deliver(ctx, target, text)
+    return target
+  }
+}
+
+async function deliver(ctx: Context, id: string, text: string) {
   const received = await ctx.client.session.prompt({ sessionID: id, text })
   if (received?.sessionID !== id) throw Error("No confirmation")
 }

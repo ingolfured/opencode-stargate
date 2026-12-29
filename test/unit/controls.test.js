@@ -1,6 +1,15 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { command, cursor, motion, viewport, keyName, character, nextPane } from "../../dist/controls.js"
+import {
+  command,
+  cursor,
+  motion,
+  pageStep,
+  viewport,
+  keyName,
+  character,
+  nextPane,
+} from "../../dist/controls.js"
 import { hints } from "../../dist/help.js"
 
 test("printable text and terminal control sequences are distinct", () => {
@@ -30,7 +39,11 @@ test("a single yank is immediate only in Visual mode", () => {
   assert.deepEqual(command("", "y", "reader", false), { pending: "y" })
   assert.deepEqual(command("y", "y", "reader", false), { action: "yy", count: 1 })
   assert.deepEqual(command("", "y", "reader", true), { action: "y", count: 1 })
-  assert.equal(command("", "y", "tree", false).pending, undefined)
+  for (const pair of ["yy", "dd", "pp", "cw"]) {
+    const prefix = command("", pair[0], "tree", false).pending
+    assert.equal(prefix, pair[0])
+    assert.equal(command(prefix, pair[1], "tree", false).action, pair)
+  }
 })
 test("0 means line start unless it follows a count", () => {
   assert.deepEqual(command("", "0", "reader", false), { action: "0", count: 1 })
@@ -40,7 +53,7 @@ test("0 means line start unless it follows a count", () => {
   assert.equal(command("g", "0", "reader", false).action, "0")
 })
 test("help exposes the relevant escape path in every mode", () => {
-  for (const state of ["tree", "reader", "prompt", "file", "find", "grep", "visual", "command"]) {
+  for (const state of ["tree", "reader", "markdown", "prompt", "file", "find", "grep", "visual", "command"]) {
     const items = hints(state)
     assert.ok(
       items.some(([key]) => /Esc|:q/.test(key)),
@@ -88,4 +101,11 @@ test("resizing always keeps the selected source line visible", () => {
         assert.ok(top >= 0 && top <= row && row < top + height)
         assert.ok(top <= Math.max(0, 20 - height))
       }
+})
+
+test("half-page jumps follow the visible height and always move at least one row", () => {
+  assert.equal(pageStep("ctrl+d", 1), 1)
+  assert.equal(pageStep("ctrl+u", 9), -4)
+  assert.equal(pageStep("ctrl+d", 27), 13)
+  assert.equal(pageStep("down", 9), 0)
 })

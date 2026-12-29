@@ -13,7 +13,7 @@ export const alt = "\x1be",
   tab = "\t",
   enter = "\r"
 export const chat = (s) => s.includes("Stargate sandbox") && !s.includes("STARGATE")
-export const tree = (s) => /TREE\s+Enter Open/.test(s)
+export const tree = (s) => /TREE\s+Enter (?:Open|Edit)/.test(s)
 export const paste = (text) => "\x1b[200~" + text + "\x1b[201~"
 
 export function record(suite, i, metrics) {

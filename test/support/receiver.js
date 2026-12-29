@@ -10,6 +10,15 @@ export default {
     let count = 0
     const session = {
       ...ctx.client.session,
+      async create(request) {
+        const created = await ctx.client.session.create({ ...request, title: "Stargate sandbox from Home" })
+        appendFileSync(
+          join(process.env.HOME, "created"),
+          JSON.stringify({ ...request, id: created.id }) + "\n",
+        )
+        return created
+      },
+      get: (request) => ctx.client.session.get(request),
       async prompt(request) {
         appendFileSync(
           join(process.env.HOME, "outbox"),
@@ -19,6 +28,12 @@ export default {
         return { sessionID: request.sessionID }
       },
     }
-    return plugin.setup({ ...ctx, client: { ...ctx.client, session } })
+    return plugin.setup({
+      ...ctx,
+      get location() {
+        return ctx.location
+      },
+      client: { ...ctx.client, session },
+    })
   },
 }

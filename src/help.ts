@@ -1,6 +1,8 @@
 export type Pane = "tree" | "reader" | "prompt"
 export type Picker = "file" | "grep" | "find" | "command"
 type Hint = [string, string]
+const paging: Hint = ["Ctrl+D / Ctrl+U", "Half page down / up"]
+const pdf: Hint = ["← → / Wheel on PDF", "Previous / next PDF page"]
 const common: Hint[] = [
   ["Tab / Shift+Tab", "Switch pane forward / back"],
   ["Esc / :q", "Back one layer / exit to chat"],
@@ -11,15 +13,30 @@ const common: Hint[] = [
   ["r", "Refresh files and fetch Git"],
   ["? / F1", "Show or hide shortcuts"],
 ]
-const keys: Record<Pane | Picker | "visual", Hint[]> = {
+const keys: Record<Pane | Picker | "visual" | "markdown", Hint[]> = {
   tree: [
-    ["Enter", "Open file or toggle directory"],
+    ["Enter", "Edit text in Vim, open media or toggle folder"],
+    ["Space", "Mark or unmark and step down"],
+    pdf,
+    ["Tab", "Read preview or ask about marked paths"],
+    ["m", "Toggle Markdown preview and source"],
+    ["yy / dd", "Stage copy / cut"],
+    ["pp", "Paste into folder or file’s parent"],
+    ["a / A", "Create file / folder"],
+    ["cw", "Rename one item"],
+    ["Delete", "Move to Wastebasket immediately"],
+    ["u", "Undo last deletion in this session"],
+    ["Esc", "Clear marks or cancel staging"],
+    ["o / Ctrl+O", "Open with the default app"],
+    paging,
     ["j k / ↓ ↑", "Move and preview"],
     ["h l / ← →", "Collapse / expand"],
     ["Ctrl+F / /", "Filter the tree by path"],
     ["C", "Set root to selected directory"],
-    ["u / U", "Root up / keep folder open"],
+    ["Backspace / U", "Root up / keep folder open"],
     [":root", "Reset to the session root"],
+    ["▶ / ▼", "Collapsed / expanded folder"],
+    ["○ / ◐", "Empty / only filtered entries"],
     [".", "Toggle dotfiles"],
     ["gg / G", "First / last row"],
     ["[ / ]", "Narrow / widen the tree"],
@@ -27,27 +44,42 @@ const keys: Record<Pane | Picker | "visual", Hint[]> = {
   reader: [
     ["V / v", "Select lines / characters"],
     ["yy", "Copy the current line"],
+    pdf,
+    ["o / Ctrl+O", "Open with the default app"],
     ["Ctrl+F / /", "Find in this file"],
-    ["e", "Edit in Vim, :q to return"],
+    ["Enter / e", "Edit in Vim, :q returns to the tree"],
+    ["m", "Toggle Markdown preview and source"],
     ["j k / h l", "Down and up / left and right"],
     ["w / b", "Next / previous word"],
     ["0 / $", "Start / end of line"],
     ["gg / G / :42", "First / last / specific line"],
     ["n / N", "Next / previous match"],
     ["PgUp / PgDn", "Move by page"],
-    ["Ctrl+U / Ctrl+D", "Move by half a page"],
+    paging,
     [":wrap", "Toggle soft wrapping"],
     ["5j", "Move down five lines"],
+  ],
+  markdown: [
+    ["Enter / e", "Edit source in Vim, :q returns to the tree"],
+    ["m", "Show raw Markdown to select and copy"],
+    ["j k / ↓ ↑", "Scroll down or up"],
+    paging,
+    ["PgUp / PgDn", "Scroll a page"],
+    ["gg / G", "Top / bottom"],
+    ["Ctrl+F / /", "Find a match in the source"],
+    ["o / Ctrl+O", "Open with the default app"],
   ],
   visual: [
     ["y", "Copy original text"],
     ["Esc / Ctrl+C", "Cancel selection"],
+    paging,
     ["j k / h l", "Extend selection"],
     ["gg / G", "Extend to start / end"],
   ],
   prompt: [
-    ["Enter", "Send to this session and exit"],
-    ["Esc / Ctrl+C", "Keep draft and return to reader"],
+    ["Enter", "Send and open the conversation"],
+    ["Esc / Ctrl+C", "Keep draft and go back"],
+    ["Ctrl+U", "Remove marked paths if present"],
     ["Ctrl+V", "Paste clipboard text"],
     ["Shift+Enter", "Insert a newline"],
     ["Tab", "Keep draft and go to the tree"],
@@ -68,9 +100,22 @@ export function hints(state: keyof typeof keys): Hint[] {
   if (state === "prompt" || state === "command" || state === "visual") return keys[state]
   if (state === "file" || state === "grep" || state === "find")
     return [
-      ["Enter", "Open selected match"],
+      [
+        "Enter",
+        state === "file" ? "Edit text in Vim or open in default app" : "Preview match or open in default app",
+      ],
+      ...(state === "file"
+        ? ([
+            pdf,
+            ["Ctrl+T", "Toggle mark and step down"],
+            ["Tab", "Read preview or ask about marked paths"],
+          ] as Hint[])
+        : []),
+      ["Ctrl+O", "Open with the default app"],
       ["Esc / Ctrl+C", "Cancel and restore"],
-      ["↑ ↓ / Ctrl+P Ctrl+N", "Previous / next result"],
+      ["↑ ↓ / Ctrl+P Ctrl+N", state === "file" ? "Move and preview results" : "Previous / next result"],
+      paging,
+      ["Ctrl+W", "Clear query"],
       ["F1", "Toggle this help"],
     ]
   return [

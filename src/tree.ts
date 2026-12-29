@@ -86,6 +86,7 @@ export function treeState(base: string, saved: Nav | undefined, notice: (msg: st
       expand(new Set<string>())
       scroll(0)
     }
+    const initial = expanded()
     setRoot(path)
     select(target)
     if (!(await load(path, keep ? "refresh" : "restore"))) {
@@ -109,6 +110,13 @@ export function treeState(base: string, saved: Nav | undefined, notice: (msg: st
       if (await load(folder)) active.add(folder)
     }
     if (id !== generation) return
+    // A refresh can finish after the user has already toggled another row.
+    // Retain those newer decisions while dropping vanished folders.
+    const latest = expanded()
+    if (initial !== latest) {
+      for (const folder of initial) if (!latest.has(folder)) active.delete(folder)
+      for (const folder of latest) if (!initial.has(folder)) active.add(folder)
+    }
     expand(active)
     select(current()?.path ?? "")
   }

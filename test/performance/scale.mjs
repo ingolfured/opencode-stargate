@@ -38,12 +38,12 @@ await sandbox(async (ui, box) => {
   const grepPicker = () => action(ui, ":grep" + enter, /Start typing to search/)
   const back = () =>
     action(ui, ctrlC, (s) => tree(s) && !s.includes("Find files") && !s.includes("Find text"))
-  // Check the inside of the 90%-width picker, excluding the tree behind its border.
+  // Check the first nine ranked paths on the left, excluding the live preview.
   const page = (s) => {
     const lines = s.split("\n")
     const row = lines.findIndex((line) => line.includes("Find files"))
     if (row < 0) return false
-    const hits = lines.slice(row + 3, row + 12).map((line) => line.slice(8, 110))
+    const hits = lines.slice(row + 3, row + 12).map((line) => line.slice(0, 47))
     return hits.length === 9 && hits[0].includes("▸ ") && hits.every((line) => /item\d{5}\.ts/.test(line))
   }
   const ranked = (s) => s.includes("Top 500 of 100000")

@@ -4,9 +4,9 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { hostname } from "node:os"
 import { join } from "node:path"
-import { writeFile, mkdir } from "node:fs/promises"
+import { readFile, writeFile, mkdir, symlink } from "node:fs/promises"
 import { tempDirectory } from "../support/temp.js"
-import { local, refreshGit, copy, paste } from "../../dist/services.js"
+import { local, refreshGit, copy, paste, openInDefaultApp } from "../../dist/services.js"
 import { search } from "../../dist/search.js"
 const exec = promisify(execFile)
 const git = async (dir, ...args) => exec("git", args, { cwd: dir })
@@ -283,3 +283,35 @@ test("text search publishes matches while the scan runs and leaves progress unch
   assert.equal(final.status, "1 result")
   assert.equal(final.items[0].path, join(root, "doc.ts"))
 })
+
+test(
+  "default app receives one literal file argument and refuses invalid targets",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const root = await tempDirectory(t)
+    const bin = await tempDirectory(t)
+    const target = join(root, "-holiday photos & notes.pdf")
+    const received = join(bin, "received")
+    const handler = join(bin, "xdg-open")
+    env(t, "PATH", bin)
+    env(t, "STARGATE_TEST_OUTPUT", received)
+    await writeFile(target, Buffer.from([0, 1, 2]))
+    await writeFile(
+      handler,
+      '#!/bin/sh\n[ "$#" -eq 1 ] || exit 1\nprintf "%s" "$1" > "$STARGATE_TEST_OUTPUT"\n',
+      { mode: 0o755 },
+    )
+    await assert.rejects(openInDefaultApp(target, root, AbortSignal.abort()), { name: "AbortError" })
+    await openInDefaultApp(target, root)
+    assert.equal(await readFile(received, "utf8"), target)
+    await assert.rejects(openInDefaultApp(root, root), /regular file/)
+    await assert.rejects(openInDefaultApp(received, root), /Outside/)
+    const link = join(root, "linked.pdf")
+    await symlink(received, link)
+    await assert.rejects(openInDefaultApp(link, root), /Link skipped/)
+    await writeFile(handler, "#!/bin/sh\nexit 3\n", { mode: 0o755 })
+    await assert.rejects(openInDefaultApp(target, root), /default app/)
+    process.env.PATH = root // The first env() call restores the original PATH.
+    await assert.rejects(openInDefaultApp(target, root), /xdg-open is unavailable/)
+  },
+)

@@ -2,7 +2,7 @@ import {
   N,
   action,
   alt,
-  enter,
+  tab,
   follow,
   join,
   memory,
@@ -26,7 +26,7 @@ for (let first = 1; first <= N; first += batch) {
         const lines = file.text.split("\n")
         const lastToken = lines.at(-2)
         const start = performance.now()
-        const text = await action(ui, "j" + enter, (s) => s.includes(file.first))
+        const text = await action(ui, "j" + tab, (s) => s.includes(file.first))
         await follow(ui, painted(ui, id))
         const firstColour = performance.now() - start
         const jump = performance.now()

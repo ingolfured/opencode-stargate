@@ -14,7 +14,7 @@ export const sample = [
   "// Stargate",
   ...Array.from({ length: 120 }, (_, i) => "const value" + i + " = " + i),
 ]
-export async function fixture(t, { receiver = false, external = false } = {}) {
+export async function fixture(t, { receiver = false, external = false, startHome = false } = {}) {
   const disposers = []
   const home = await tempDirectory(t, disposers)
   const { dir } = await installArchive(home)
@@ -41,8 +41,8 @@ export async function fixture(t, { receiver = false, external = false } = {}) {
   }
   const plugins = [
     { package: receiver ? await plugin("receiver") : dir, options: { embeddedVim: !external } },
-    { package: await plugin("seed") },
   ]
+  if (!startHome) plugins.push({ package: await plugin("seed") })
   await writeFile(join(cfg, "cli.json"), JSON.stringify({ theme: { name: "aura" }, plugins }))
   const env = {
     HOME: home,
@@ -63,11 +63,30 @@ export async function fixture(t, { receiver = false, external = false } = {}) {
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CEILING_DIRECTORIES: home,
   }
-  return { home, root, file, env, disposers, read: (name) => readFile(join(home, name), "utf8") }
+  return { home, root, file, env, startHome, disposers, read: (name) => readFile(join(home, name), "utf8") }
 }
 
 export async function terminal(t, project, cols = 108, rows = 28) {
   const term = new xterm.Terminal({ cols, rows, allowProposedApi: true })
+  let visible = false
+  for (const final of ["h", "l"]) {
+    term.parser.registerCsiHandler({ prefix: "?", final }, (params) => {
+      if (params.includes(25)) visible = final === "h"
+      return false
+    })
+  }
+  function cursor() {
+    const { cursorX: x, cursorY: y } = term.buffer.active
+    return { visible, x, y }
+  }
+  function background(text) {
+    const line = screen()
+      .split("\n")
+      .findIndex((s) => s.includes(text))
+    const b = term.buffer.active
+    const row = b.getLine(b.viewportY + line)
+    return line < 0 ? undefined : row.getCell(row.translateToString(true).indexOf(text)).getBgColor()
+  }
   const driver = fileURLToPath(new URL("./terminal_driver.py", import.meta.url))
   const run = String(project.disposers.length + 1)
   const child = spawn("python3", ["-I", driver, String(cols), String(rows)], {
@@ -140,10 +159,28 @@ export async function terminal(t, project, cols = 108, rows = 28) {
     for (let i = start; i < start + text.length; i++) values.add(l.getCell(i).getFgColor())
     return values.size
   }
-  await until((s) => s.includes("Stargate sandbox " + run), 20000)
+  await until((s) => s.includes(project.startHome ? "Ask anything" : "Stargate sandbox " + run), 20000)
   function onFrame(observer) {
     frames.add(observer)
     return () => frames.delete(observer)
   }
-  return { press, until, screen, key, resize, colors, stop, onFrame, driverPID: child.pid }
+  function hasPixel(rgb) {
+    const b = term.buffer.active
+    const cell = b.getLine(b.viewportY + Math.floor(term.rows / 2))?.getCell(Math.floor(term.cols * 0.65))
+    return cell?.getBgColor() === rgb || cell?.getFgColor() === rgb
+  }
+  return {
+    cursor,
+    background,
+    hasPixel,
+    press,
+    until,
+    screen,
+    key,
+    resize,
+    colors,
+    stop,
+    onFrame,
+    driverPID: child.pid,
+  }
 }

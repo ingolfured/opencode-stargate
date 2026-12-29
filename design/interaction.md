@@ -7,28 +7,30 @@
 There are two workspace views, three regular focus targets and temporary overlays. “Normal” means navigating a tree or reading a file or patch, with no text entry, selection or overlay active. The footer always names the active target.
 
 - `/sge` and `Alt+E` open Explorer. `/sgr` and `Alt+R` open Review. Provide separate palette actions and independently configurable bindings, each with an off switch. Neither view is the default for the other. Selecting another view restores its own saved position.
-- In OpenCode's non-empty prompt, leave `Alt+E` to the host's move-to-end action. Never erase a draft. When a terminal intercepts an Alt chord, show the equivalent slash command or palette entry. Use the global bindings only in the session and in ordinary Stargate navigation, never inside text overlays, native dialogs or a focused Vim terminal.
-- Start in the tree. With no active session, explain that a session is required and preserve the home draft. On each open and each explicit switch, show available local data immediately, then refresh and fetch in the background.
-- `Tab` cycles **tree → reader → prompt → tree**. `Shift+Tab` goes backwards. Entering the reader from the tree can also be done with `Enter`. Tabs here mean keyboard focus, independent of OpenCode’s session tabs.
+- In OpenCode's non-empty prompt, leave `Alt+E` to the host's move-to-end action. Never erase a draft. When a terminal intercepts an Alt chord, show the equivalent slash command or palette entry. Explorer is available on Home, in a session and in ordinary Stargate navigation. Leave text overlays, native dialogs and a focused Vim terminal in control.
+- Start in the tree. From Home, use the local directory selected in OpenCode, including a folder chosen with `/cd`. Opening, browsing and closing never create a conversation. Preserve Home’s draft and directory. Refresh files and Git in the background.
+- `Tab` cycles **tree → reader → prompt → tree**. `Shift+Tab` goes backwards. `Enter` edits text in Vim. With marks, forward Tab from the tree or filename picker goes straight to the prompt. Tabs here mean keyboard focus, independent of OpenCode’s session tabs.
 - A dialog captures input until dismissed. Closing it restores the previous focus, cursor, viewport and selection unless its action explicitly navigates. Mouse hover does not move keyboard focus.
-- `Esc` removes one layer. From Normal it exits Stargate to the original OpenCode session. `:q` entered from Normal also exits. Neither ends the conversation or cancels a running agent. No global single-letter quit binding is required.
+- `Esc` removes one layer. From Normal it exits Stargate to Home or the original OpenCode session. `:q` entered from Normal also exits. Neither ends the conversation or cancels a running agent. No global single-letter quit binding is required.
 - `Ctrl+C` is consumed by Stargate while it owns input. From Normal it does nothing. No event may also reach OpenCode's quit or interrupt commands. If the terminal intercepts a key before OpenCode receives it, expose an alternative binding.
 - In ordinary text input `?` is literal. `F1` and a clickable help label are available everywhere. In navigation and selection modes `?`, including terminals reporting `Shift+/`, opens the same help.
 
 | State | Enter | Escape | Ctrl+C |
 | --- | --- | --- | --- |
-| Tree | Toggle folder or focus selected file | Exit Stargate | Stay |
-| Reader or patch | Open a focused comment marker if present, otherwise stay | Exit Stargate | Stay |
+| Tree | Toggle folder, edit text in Vim or open externally | Clear marks, cancel staging, then exit | Stay |
+| Name entry | Confirm | Cancel | Cancel |
+| Reader | Edit local text in Vim | Exit Stargate | Stay |
+| Patch | Open a focused comment marker if present, otherwise stay | Exit Stargate | Stay |
 | Visual selection | Keep selection | Clear selection | Clear selection |
 | Search or picker | Accept result if present | Restore prior context | Cancel search and restore |
 | Help | Show binding details | Close help | Close help |
 | Command line | Run a recognised command | Cancel command | Cancel command |
 | Comment editor | Insert newline | Preserve unfinished draft and return | Same as Escape |
-| Prompt | Send non-empty text once, subject to handoff checks | Preserve draft, return to reader | Same as Escape |
+| Prompt | Send non-empty text once, subject to handoff checks | Preserve draft, return to tree with marks or reader without | Same as Escape |
 | Review summary | Visit selected note | Return to review | Return to review |
 | Embedded or external Vim | Vim controls the terminal | Vim rules | Forward to Vim only |
 
-Stargate keeps keyboard focus in the reader after a successful yank. The prompt starts as one line and expands when focused. Paste is data. Enter on a non-empty message sends to the current session and closes Stargate only on acceptance. On failure, stay with the intact draft. Keep this draft separate from review comments. See [prompt handoff](engineering.md#prompt-handoff).
+Stargate keeps keyboard focus in the reader after a successful yank. The prompt starts as one line and expands when focused. Paste is data. Enter on a non-empty message sends to the current session. From Home, it first creates a session in Home’s directory, even if the tree root has changed. Open the conversation only after acceptance. On failure, stay with the intact draft. Keep this draft separate from review comments. See [prompt handoff](engineering.md#prompt-handoff).
 
 ## Keys by task
 
@@ -38,15 +40,28 @@ The following defaults implement the [agreed decisions](decisions.md). All entri
 
 | Key | Action |
 | --- | --- |
+| `Space` | Mark or unmark and advance. Use `Ctrl+T` in filename search |
+| `yy` / `dd` / `pp` | Stage copy, stage move or paste into the highlighted directory or file’s parent |
+| `a` / `A` / `cw` | Name a new file, new folder or rename one item |
+| `Delete` | Move marked items or current row directly to Wastebasket |
+| `u` | Restore the latest deletion batch without overwriting |
 | `j` / `k` or arrows | Move one visible row. Folders retain the previous preview with its own path visible |
 | `h` / `l` | Collapse or go to parent, expand or enter the first child |
 | `gg` / `G` | First or last visible row |
-| `Enter` | Toggle a folder, or show the selected file and focus the reader |
-| `C` / `u` | Root at a selected directory, or move the browsing root up one level |
+| `Enter` | Toggle a folder, edit text in Vim or keep tree focus for external viewers |
+| `C` / `Backspace` | Root at a selected directory, or move the browsing root up one level |
 | `U` / `:root` | Move up with the previous root expanded, or restore the session directory |
 | `r` | Refresh tree, visible file, Git status, diffs, upstream and base. Fetch asynchronously |
 | `Alt+E` / `Alt+R` | Go directly to Explorer or Review, also available from the reader |
 | `Ctrl+F` or `/` | Filter paths in the active tree. Clear to restore expansions and original selection |
+
+Use `Ctrl+D` and `Ctrl+U` for half a page down and up in the tree, reader, visual selection, search results and help. `PageDown` and `PageUp` move a full page. In search results, `Ctrl+W` clears the query.
+
+Images and PDFs preview in the right pane. Start each new PDF on page one. While the PDF is selected in the tree or file search, use `←` and `→` to turn pages. The same keys work with reader focus. Scrolling over the preview turns pages while scrolling over the list browses files. Keep `h` for the parent folder in the tree and leave vertical navigation, the search query and marks intact.
+
+Show the current page and fetch the total asynchronously. Stop at either end without wrapping. Keep the last successful page visible until the requested page is ready. Cancel stale renders and cache by file version, page and size within the existing limits. Keep the tree and search page positions independent so cancelling search restores the original page. Enter opens the original externally with tree focus.
+
+Show names without file-type badges. Keep folder triangles, selection marks and Git status visible. Markdown renders in one pane while browsing. In the tree or reader `m` toggles source and rendered text. Tab focuses the preview for scrolling. Search hits open raw Markdown at the matching line. Use source view for visual selection and copying. Enter edits the actual file and quitting restores the rendered view.
 
 Highlight immediately. Preview files without an intentional delay except during rapid movement through uncached entries, when the last selection waits 50 ms. Enter and valid cache hits always bypass this pause. Never show an old file under the newly selected path.
 
@@ -65,7 +80,7 @@ The first visit selects the first usable entry with directories first. Display d
 | `V` / `v` | Select whole lines or characters in a file. In a patch `V` selects lines and lowercase `v` changes layout |
 | `y` / `yy` | Copy selection or current line to the system clipboard |
 | `:wrap` | Toggle wrapping while keeping the active source line visible |
-| `e` | Edit the live local file in Vim at the selected source line. See [Vim integration](engineering.md#vim-integration) |
+| `Enter` or `e` | Edit the live local file in Vim at the selected source line. See [Vim integration](engineering.md#vim-integration) |
 | `f` | Toggle file and patch for the same path. In Explorer, show why a file has no diff if unchanged |
 | `r` | Refresh everything as in the tree, retaining the current line |
 
@@ -105,6 +120,10 @@ In Review, start repository searches in the changed paths with an explicit **All
 
 Typing filters without taking over navigation keys used for text editing. `Ctrl+N` / `Ctrl+P` and arrows move results inside a picker. `Enter` reveals the file and focuses the exact match. `Esc` cancels and restores the previous state. Empty, still searching, incomplete, permission denied and no matches are different states. Announce the cap when results are truncated.
 
+In `Ctrl+P`, show results on the left and a live preview on the right. Stack them on narrow screens. The mouse wheel over the list changes the highlighted result. Show a short syntax-highlighted excerpt, rendered Markdown, an image or a PDF with page controls. Keep the tree, reader cursor and selection intact while browsing. Moving through results never launches an app. `Enter` opens the file as it would in the tree.
+
+Update the highlight immediately. Wait 45 ms before loading an uncached file in the picker, cancel stale work and clear the previous preview when the highlighted path changes. In both views, show the quick thumbnail first. On graphics terminals, refine it to fit the pane after 180 ms if the resolution gain exceeds 10%. Limit the long edge to 1,600 pixels. Keep at most six quick thumbnails and one refined preview per panel.
+
 ```text
 Find text    ~/work/app/src    Literal    23 matches so far    Searching
 > getUser(
@@ -122,8 +141,8 @@ Generate the footer and scrollable help from the live bindings. Each action list
 
 ```text
 TREE HELP                                              1/2
-Enter   Read file or toggle folder      Tab   Move to reader
-C       Use folder as root              u     Root up
+Enter   Edit file or toggle folder      Tab   Move to reader
+C       Use folder as root              Backspace  Root up
 Ctrl+P  Find file                       Alt+R Open Review
 r       Refresh and fetch               ?     Close help
 Esc     Close help                      :q    Exit from Normal
@@ -149,8 +168,8 @@ Remember Auto, Split or Unified per project across restarts. Narrowing a forced 
 
 ## Session boundaries and optional editing
 
-The browsing root belongs to Stargate. `C`, `u` and `U` affect tree and search only. To actually relocate an agent use native OpenCode `/cd path` outside Stargate. If the session location changes, cancel pending work and rebind to the new location. Within a repository, Review defaults to the full worktree even if browsing a subfolder. Label the scope. A different repository can be browsed locally but cannot receive a review meant for the original session.
+The browsing root belongs to Stargate. `C`, `Backspace` and `U` affect tree and search only. To actually relocate an agent use native OpenCode `/cd path` outside Stargate. If the session location changes, cancel pending work and rebind to the new location. Within a repository, Review defaults to the full worktree even if browsing a subfolder. Label the scope. A different repository can be browsed locally but cannot receive a review meant for the original session.
 
-Press `e` on a current, editable text file. The preferred terminal sits inside the reader, leaving the tree visible. A clear editor indicator shows **Vim · :q return**. Vim owns Tab, Escape, Ctrl+C, question mark and command editing while focused. Never send a Vim key to the agent. A tree click cannot replace a live editor with another file and discard an edit. Quit Vim to return to the reader and refresh its file. A second `:q` exits Stargate.
+Press `Enter` on a current, editable text file in the tree, filename picker or reader. In the reader `e` works too. The preferred terminal sits inside the reader, leaving the tree visible. A clear editor indicator shows **Vim · :q return**. Vim owns Tab, Escape, Ctrl+C, question mark and command editing while focused. Never send a Vim key to the agent. A tree click cannot replace a live editor with another file and discard an edit. Quit Vim to return to the same tree row and refresh its preview. A second `:q` exits Stargate.
 
 If embedding cannot meet the quality checks, use external Vim in the same terminal. In either case, block editing deleted or historical content, virtual patches, remote paths, binary files and unresolved links. Warn and defer when the agent is writing the file. Changes made independently in real Vim can still race an agent write. Stargate never saves on the editor's behalf. See [prototype checks](engineering.md#vim-integration).

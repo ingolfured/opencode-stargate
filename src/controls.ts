@@ -22,9 +22,14 @@ export function nextPane(current: Pane, back = false) {
   return panes[(panes.indexOf(current) + (back ? 2 : 1)) % panes.length]
 }
 
-// A count, a pending gg or yy, and an action are mutually exclusive.
+// Keep file commands separate from reader motions and visual yanks.
 export function command(prefix: string, key: string, pane: Pane, visual: boolean) {
   const count = parseInt(prefix, 10) || 1
+  if (pane === "tree") {
+    if (prefix === "c" && key === "w") return { action: "cw", count: 1 }
+    if (["y", "d", "p", "c"].includes(key))
+      return prefix === key && key !== "c" ? { action: key + key, count: 1 } : { pending: key }
+  }
   if (key === "g" || (key === "y" && pane === "reader" && !visual)) {
     if (prefix.endsWith(key)) return { action: key + key, count }
     return { pending: (prefix.replace(/\D/g, "") + key).slice(-6) }
@@ -45,6 +50,22 @@ export function cursor(lines: string[], dest: Point) {
 
 export function viewport(row: number, top: number, height: number, length: number, center = false) {
   return clamp(center ? row - Math.floor(height / 2) : clamp(top, row - height + 1, row), 0, length - height)
+}
+
+export function pageStep(key: string, height: number) {
+  const half = Math.max(1, Math.floor(height / 2))
+  switch (key) {
+    case "ctrl+d":
+      return half
+    case "ctrl+u":
+      return -half
+    case "pagedown":
+      return height
+    case "pageup":
+      return -height
+    default:
+      return 0
+  }
 }
 
 export function motion(lines: string[], p: Point, key: string, n: number, height: number): Point | undefined {
@@ -82,16 +103,10 @@ export function motion(lines: string[], p: Point, key: string, n: number, height
       col = 0
       break
     case "pageup":
-      row -= height * n
-      break
     case "pagedown":
-      row += height * n
-      break
     case "ctrl+u":
-      row -= Math.max(1, Math.floor(height / 2)) * n
-      break
     case "ctrl+d":
-      row += Math.max(1, Math.floor(height / 2)) * n
+      row += pageStep(key, height) * n
       break
     case "w":
     case "b": {

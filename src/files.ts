@@ -31,13 +31,17 @@ const languages: Record<string, string> = {
   ts: "typescript",
   mts: "typescript",
   cts: "typescript",
-  tsx: "tsx",
+  tsx: "typescriptreact",
   jsx: "javascript",
   js: "javascript",
   cjs: "javascript",
   mjs: "javascript",
   json: "json",
   jsonc: "json",
+  jsonl: "json",
+  ipynb: "json",
+  geojson: "json",
+  webmanifest: "json",
   py: "python",
   pyi: "python",
   rb: "ruby",
@@ -47,18 +51,37 @@ const languages: Record<string, string> = {
   h: "c",
   cpp: "cpp",
   hpp: "cpp",
-  cs: "c_sharp",
+  cc: "cpp",
+  cxx: "cpp",
+  hh: "cpp",
+  hxx: "cpp",
+  cs: "csharp",
+  fs: "fsharp",
+  fsx: "fsharp",
   java: "java",
   kt: "kotlin",
+  kts: "kotlin",
+  scala: "scala",
   swift: "swift",
   toml: "toml",
   md: "markdown",
   mdx: "markdown",
+  markdown: "markdown",
+  mdown: "markdown",
+  mkd: "markdown",
   html: "html",
+  htm: "html",
+  xml: "xml",
+  xsl: "xml",
+  plist: "xml",
   vue: "vue",
   css: "css",
   scss: "scss",
   sql: "sql",
+  ini: "ini",
+  cfg: "ini",
+  conf: "ini",
+  properties: "ini",
   lua: "lua",
   php: "php",
   yaml: "yaml",
@@ -66,37 +89,48 @@ const languages: Record<string, string> = {
   sh: "bash",
   bash: "bash",
   zsh: "bash",
+  env: "bash",
+  tf: "hcl",
+  tfvars: "hcl",
+  hcl: "hcl",
+  patch: "diff",
+  diff: "diff",
+  nix: "nix",
+  vim: "vim",
+  hs: "haskell",
+  jl: "julia",
+  ml: "ocaml",
+  mli: "ocaml",
+  clj: "clojure",
+  cljs: "clojure",
+  ex: "elixir",
+  exs: "elixir",
+  mk: "make",
+  r: "r",
+  agda: "agda",
   zig: "zig",
 }
 export function extension(file: string) {
   return extname(file).slice(1).toLowerCase()
 }
-export function language(file: string) {
-  if (basename(file) === "Dockerfile") return "dockerfile"
+export function language(file: string, firstLine = "") {
+  const name = basename(file).toLowerCase()
+  if (/^(dockerfile|containerfile)(\.|$)/.test(name)) return "dockerfile"
+  if (/^(makefile|gnumakefile)(\.|$)/.test(name)) return "make"
+  if (/^\.(env(\..*)?|bashrc|bash_profile|zshrc|profile)$/.test(name)) return "bash"
+  if (/^\.(vimrc|gvimrc)$/.test(name)) return "vim"
+  if (/^\.(eslintrc|prettierrc|babelrc|swcrc)$/.test(name)) return "json"
+  if (/^\.(gitconfig|editorconfig|npmrc)$/.test(name)) return "ini"
+  if (/^\.(git|docker|prettier|eslint|npm|rg)?ignore$/.test(name)) return "ignore"
+  if (name === ".nvmrc") return "bash"
   const ext = extension(file)
-  return Object.hasOwn(languages, ext) ? languages[ext] : undefined
-}
-export function icon(file: string) {
-  switch (language(file)) {
-    case "typescript":
-    case "tsx":
-      return "TS"
-    case "javascript":
-      return "JS"
-    case "python":
-      return "Py"
-    case "markdown":
-      return "¶ "
-    case "json":
-      return "{}"
-    case "bash":
-      return "$ "
-    case "rust":
-      return "Rs"
-    case "html":
-      return "<>"
-    default:
-      return (extension(file).slice(0, 2).toUpperCase() || "·").padEnd(2)
+  if (Object.hasOwn(languages, ext)) return languages[ext]
+  if (firstLine.startsWith("#!")) {
+    const interpreter = firstLine.slice(0, 256)
+    if (/\b(bash|sh|zsh|dash)\b/.test(interpreter)) return "bash"
+    if (/\bpython[\d.]*\b/.test(interpreter)) return "python"
+    if (/\b(node|bun)\b/.test(interpreter)) return "javascript"
+    if (/\bruby\b/.test(interpreter)) return "ruby"
   }
 }
 const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
@@ -132,6 +166,26 @@ async function sort(entries: Row[], signal: AbortSignal) {
   }
   return sorted
 }
+function visible(name: string, hidden: boolean) {
+  return name !== ".git" && (hidden || !name.startsWith("."))
+}
+
+// Only inspect the first level. Unknown folders keep a normal disclosure arrow.
+export async function folderHint(path: string, hidden: boolean, signal: AbortSignal) {
+  try {
+    const stat = await lstat(path)
+    if (signal.aborted || !stat.isDirectory()) return
+    const dir = await opendir(path, { bufferSize: 8 })
+    let skipped = 0
+    for await (const item of dir) {
+      if (signal.aborted || visible(item.name, hidden) || ++skipped > 256) return
+    }
+    return skipped ? "filtered" : "empty"
+  } catch {
+    return
+  }
+}
+
 // Retain at most one root listing. Only reopens can reuse it, after checking
 // directory identity and nanosecond timestamps. Explicit refresh bypasses it.
 let expiry: ReturnType<typeof setTimeout> | undefined
@@ -158,7 +212,7 @@ export async function directory(
   const dir = await opendir(path, { bufferSize: 256 })
   for await (const ent of dir) {
     if (signal.aborted) break
-    if (ent.name === ".git" || (!hidden && ent.name.startsWith("."))) continue
+    if (!visible(ent.name, hidden)) continue
     chars += prefix.length + ent.name.length
     list.push({
       depth: 0,
@@ -198,13 +252,31 @@ export async function version(path: string) {
   if (!stat.isFile()) throw Error(stat.isSymbolicLink() ? "Link skipped" : "Not a regular file")
   return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":")
 }
-export async function readSource(path: string, root: string, signal: AbortSignal) {
+export class UnsupportedPreview extends Error {}
+// A shell association can execute launchers directly. Keep these preview-only on Enter.
+const launcher =
+  /\.(exe|com|bat|cmd|msi|scr|pif|lnk|url|desktop|appimage|jar|ps1|vbs|hta|command|sh|app|scf|wsf|reg)[. ]*$/i
+function unsupported(path: string, message: string) {
+  return launcher.test(path) ? Error(message) : new UnsupportedPreview(message)
+}
+const imageFormats = new Set(
+  "png apng jpg jpeg jfif gif webp svg svgz bmp ico tiff tif avif heic heif jxl".split(" "),
+)
+
+export function isImage(file: string) {
+  return imageFormats.has(extension(file))
+}
+
+export async function readSource(path: string, root: string, signal: AbortSignal, byteLimit = limit) {
   if (!inside(root, path) || !inside(root, await realpath(path))) throw Error("Outside the browsing root")
   const id = await version(path)
+  const ext = extension(path)
+  if (ext === "pdf") throw unsupported(path, "PDF file · no preview")
+  if (isImage(path)) throw unsupported(path, "Image file · no preview")
   const fh = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
   try {
     const size = (await fh.stat()).size
-    const data = Buffer.allocUnsafe(Math.min(limit + 1, size))
+    const data = Buffer.allocUnsafe(Math.min(byteLimit + 1, size))
     let n = 0
     while (n < data.length) {
       signal.throwIfAborted()
@@ -213,11 +285,15 @@ export async function readSource(path: string, root: string, signal: AbortSignal
       n += bytesRead
     }
     if ((await version(path)) !== id) throw Error("File changed · r to reload")
-    if (data.subarray(0, n).includes(0)) throw Error("Binary file · no preview")
-    let partial = n > limit
+    if (data.subarray(0, n).includes(0)) throw unsupported(path, "Binary file · no preview")
+    let partial = n > byteLimit
     if (partial) {
-      n = data.lastIndexOf(10, limit - 1) + 1
-      if (!n) throw Error("First line exceeds 1 MiB")
+      n = data.lastIndexOf(10, byteLimit - 1) + 1
+      if (!n)
+        throw unsupported(
+          path,
+          byteLimit === limit ? "First line exceeds 1 MiB" : "First line too long for preview",
+        )
     }
     const raw = data.toString("utf8", 0, n)
     const lines: string[] = [],
@@ -244,7 +320,7 @@ export async function readSource(path: string, root: string, signal: AbortSignal
         signal.throwIfAborted()
       }
     }
-    if (!lines.length && partial) throw Error("Line too long for preview")
+    if (!lines.length && partial) throw unsupported(path, "Line too long for preview")
     if (!lines.length) {
       lines.push("")
       endings.push("")
@@ -254,7 +330,7 @@ export async function readSource(path: string, root: string, signal: AbortSignal
       version: id,
       lines,
       endings,
-      language: language(path),
+      language: language(path, lines[0]),
       partial,
       display: clean(crlf ? lines.join("\n") : raw.slice(0, displayEnd)),
     } satisfies Source

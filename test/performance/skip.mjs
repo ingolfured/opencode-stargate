@@ -3,7 +3,7 @@ import {
   action,
   alt,
   chat,
-  enter,
+  tab,
   esc,
   follow,
   join,
@@ -21,11 +21,11 @@ await sandbox(
     await action(ui, alt, (s) => tree(s) && s.includes("1/" + (2 * N + 3)))
     for (let i = 1; i <= N; i++) {
       const big = source(1000 + i, 100).first
-      const large = await action(ui, "j" + enter, (s) => s.includes(big))
+      const large = await action(ui, "j" + tab, (s) => s.includes(big))
       await action(ui, "\x1b[Z", tree)
       const pending = ui.colors(big) < 3
       const begin = performance.now()
-      const text = await action(ui, "j" + enter, (s) => s.includes("function sample" + i + "("))
+      const text = await action(ui, "j" + tab, (s) => s.includes("function sample" + i + "("))
       const correct = painted(ui, i)
       await follow(ui, correct)
       const color = performance.now() - begin

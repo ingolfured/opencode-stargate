@@ -2,7 +2,7 @@ import {
   N,
   action,
   alt,
-  enter,
+  tab,
   follow,
   join,
   memory,
@@ -25,14 +25,14 @@ for (let first = 1; first <= N; first += batch) {
         const lines = file.text.split("\n")
         const lastToken = lines.at(-2)
         const last = (s) => s.includes(lastToken) && ui.colors(lastToken) >= 3
-        await action(ui, "j" + enter, (s) => s.includes(file.first))
+        await action(ui, "j" + tab, (s) => s.includes(file.first))
         await action(ui, "G", (s) => s.includes(lastToken))
         await follow(ui, last)
         await action(ui, "\x1b[Z", tree)
-        await action(ui, "j" + enter, (s) => s.includes("small marker"))
+        await action(ui, "j" + tab, (s) => s.includes("small marker"))
         await action(ui, "\x1b[Z", tree)
         const start = performance.now()
-        await action(ui, "k" + enter, (s) => s.includes(file.first))
+        await action(ui, "k" + tab, (s) => s.includes(file.first))
         await action(ui, "G", (s) => s.includes(lastToken))
         await follow(ui, last)
         const revisit = performance.now() - start

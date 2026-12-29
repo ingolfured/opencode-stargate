@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { join, resolve } from "node:path"
-import { inside, label, clean, language, icon, short, flatten, word, selection } from "../../dist/files.js"
+import { inside, label, clean, language, short, flatten, word, selection } from "../../dist/files.js"
 import { fuzzy, matches } from "../../dist/search.js"
 test("root matching requires a whole path segment", () => {
   const root = resolve("app")
@@ -21,23 +21,36 @@ test("unknown extensions never resolve inherited object properties", () => {
   assert.equal(language("a.constructor"), undefined)
   assert.equal(language("a.__proto__"), undefined)
   assert.equal(language("/dev/Dockerfile"), "dockerfile")
-  assert.equal(language("app.TSX"), "tsx")
+  assert.equal(language("app.TSX"), "typescriptreact")
 })
-test("tree icons are compact for common formats", () => {
-  for (const file of [
-    "a.py",
-    "b.ts",
-    "a.json",
-    "a.js",
-    "a.md",
-    "b.sh",
-    "b.rs",
-    "page.html",
-    "a.log",
-    "README",
-  ]) {
-    assert.equal(icon(file).length, 2, file)
+test("source files and named configuration files use the host's grammar IDs", () => {
+  for (const [file, name] of Object.entries({
+    "a.jsx": "javascript",
+    "foo.cts": "typescript",
+    "test.cs": "csharp",
+    "view.mdown": "markdown",
+    "a.MDX": "markdown",
+    Makefile: "make",
+    "Dockerfile.dev": "dockerfile",
+    ".env.test": "bash",
+    "settings.jsonc": "json",
+    ".vimrc": "vim",
+    ".eslintrc": "json",
+    ".editorconfig": "ini",
+    "changes.patch": "diff",
+    "main.tf": "hcl",
+    README: undefined,
+  })) {
+    assert.equal(language(file), name, file)
   }
+})
+test("extensionless scripts use the shebang without treating ordinary text as code", () => {
+  assert.equal(language("cmd", "#!/bin/sh"), "bash")
+  assert.equal(language("cmd", "#!/usr/bin/env python3.11"), "python")
+  assert.equal(language("cmd", "#!/usr/bin/node"), "javascript")
+  assert.equal(language("cmd", "#!/usr/bin/env ruby"), "ruby")
+  assert.equal(language("cmd", "#! /bin/unknown"), undefined)
+  assert.equal(language("cmd", "Please install python3"), undefined)
 })
 test("collapsed parents hide descendants even when descendants remain expanded", () => {
   const folders = new Map([

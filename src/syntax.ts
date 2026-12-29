@@ -1,5 +1,37 @@
 import type { Context } from "@opencode/plugin/tui/context"
-import type { ThemeTokenStyle } from "@opentui/core"
+import type { SimpleHighlight, ThemeTokenStyle } from "@opentui/core"
+
+// A small lexical fallback for named formats without a working parser. Only
+// colour recognisable tokens. Keep native results intact, including offsets.
+const tokens =
+  /"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\/\/[^\n]*|#[^\n]*|--[^\n]*|\b(?:true|false|null|none|nil)\b|\b\d+(?:\.\d+)?\b|[a-z_][\w.-]*|[{}()[\],:;=*]/gi
+const words =
+  /^(?:from|run|cmd|entrypoint|env|workdir|expose|copy|add|arg|user|label|select|as|join|on|where|order|by|insert|into|values|update|delete|create|table|and|or|not|class|def|function|fn|func|return|if|then|else|for|while|in|import|export|const|let|var|type|public|private)$/i
+export function withFallback(
+  native: SimpleHighlight[],
+  { content, filetype }: { content: string; filetype: string },
+) {
+  if (native.length || !filetype || filetype === "markdown" || content.length > 64 * 1024) return native
+  const result: SimpleHighlight[] = []
+  for (const match of content.matchAll(tokens)) {
+    const value = match[0]
+    const end = match.index + value.length
+    let scope: string
+    if (/^(?:\/\/|#|--)/.test(value)) scope = "comment"
+    else if (/^["']/.test(value)) scope = content[end] === ":" ? "property" : "string"
+    else if (/^\d/.test(value)) scope = "number"
+    else if (/^(true|false|null|none|nil)$/i.test(value)) scope = "boolean"
+    else if (words.test(value)) scope = "keyword"
+    else if (/^[a-z_]/i.test(value)) {
+      if (content[end] === "(") scope = "function"
+      else if (content[end] === ":" || content[end] === "=") scope = "property"
+      else continue
+    } else scope = "punctuation"
+    result.push([match.index, end, scope])
+    if (result.length >= 4096) break
+  }
+  return result
+}
 
 // OpenCode supplies resolved colours through the plugin context. Keep this
 // mapping independent of the Node-only theme development package.

@@ -6,7 +6,7 @@ This is an implementation plan, not a report of plugin tests. Baseline inspectio
 
 ## Host boundaries
 
-Use TypeScript, Solid and OpenTUI through the supported `@opencode/plugin/tui` entry point. Register a uniquely named `session.panel` contribution. Open with fullscreen presentation. The host supplies the panel session ID, dimensions, focus and close lifecycle. Register both entry actions with the palette and slash command system. Keep their configurable shortcut bindings scoped to eligible session contexts. Register all remaining actions in focused panel layers and dispose them with the panel. Leave session tabs, the regular sidebar, `/diff` and all other plugins untouched.
+Use TypeScript, Solid and OpenTUI through the supported `@opencode/plugin/tui` entry point. In a session, register a uniquely named fullscreen `session.panel` contribution. The host supplies the panel session ID, dimensions, focus and close lifecycle. From Home, mount the same Explorer in a fullscreen plugin route with the selected local directory. Scope shortcuts to the focused view and dispose them when it closes. Leave session tabs, the regular sidebar, `/diff` and all other plugins untouched.
 
 | Observed in the baseline | Proposed use | Proof needed |
 | --- | --- | --- |
@@ -38,13 +38,13 @@ The 2.6.7 host already uses Alt+E for move-to-end in a prompt. Verify we can tel
 
 ## Vim integration
 
-The native highlighted reader is the default for every preview, selection and review. No Vim process starts on browse. `e` launches the configured Vim executable only for a verified, current local file. The first prototype uses **option E**. The fallback is **option A**.
+The native highlighted reader is the default for every preview, selection and review. No Vim process starts on browse. `Enter` in the tree, filename picker or reader and `e` in the reader launch Vim only for a verified, current local text file. The first prototype uses **option E**. The fallback is **option A**.
 
 | Gate | E · Embedded terminal | A · Same-terminal fallback |
 | --- | --- | --- |
-| Start | Attach Vim to a pseudoterminal in the reader, preserving the tree and status bar | Suspend rendering, launch Vim with inherited terminal input and wait for exit |
+| Start | Attach Vim to a pseudoterminal in the reader, preserving the tree and status bar. Focus the terminal so OpenTUI draws the cursor and use the host palette for the embedded Vim process | Suspend rendering, launch Vim with inherited terminal input and wait for exit |
 | Input | Give the terminal exclusive keyboard and mouse ownership while editing. No Tab, `?`, Ctrl+C or paste leaks | Vim owns the terminal. Never assume a Vim mapping also applies in Stargate |
-| Exit | Quit Vim, dispose of the pseudoterminal and its input handlers, then restore the reader | Resume rendering in a cleanup path on success, cancellation and error |
+| Exit | Quit Vim, dispose of the pseudoterminal and its input handlers, then focus the same tree row and refresh the preview | Resume rendering in a cleanup path on success, cancellation and error |
 | Failure | Use A if supported public interfaces cannot provide reliable input, resize, process cleanup or acceptable responsiveness | If no local editor or safe terminal exists, explain why and leave the reader available |
 
 The terminal renderer alone cannot launch the child process. Prove the complete path before committing to E. Check native Windows Terminal and Linux or WSL separately where available. Evidence on Linux alone does not establish Windows compatibility. Do not silently start a second editor when the first could still own an unsaved buffer. Prompt before leaving a live editor if the host allows interception.
@@ -58,6 +58,8 @@ The required experience is a slim bottom input that expands on focus, accepts pa
 1. If the host exposes an embeddable session-targeted composer by implementation time, use it. Test native history, existing text and attachments.
 2. Otherwise prototype a small plain-text field using a supported client operation targeting an explicit session ID. Label any limits. Do not interpret pasted slash commands, shell prefixes, mentions or multi-line code as executable actions. Keep the user's native draft and attachments untouched. Preserve the session's agent, model, permissions and normal message routing. Check successful acceptance before closing.
 3. If safe targeting cannot be guaranteed, block sending, preserve the text and explain the limitation. Allow explicit copying and return to OpenCode as recovery. Do not rely on directory-scoped append events alone. Two conversations can share a directory.
+
+From Home, create a session only when sending a non-empty message. Use the selected model and Home directory. Recheck the active view and destination before delivery. A rejected send keeps the draft and a manual retry in that view reuses the same session after checking its location. Do not automatically retry or navigate away from a different view.
 
 Submission of a review still needs the single-action, session-safe path in Milestone 2. An ordinary clipboard handoff does not satisfy that requirement. If the API cannot support a requirement, document the missing capability and consider an upstream change before adding a fragile workaround.
 

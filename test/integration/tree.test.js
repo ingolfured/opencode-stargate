@@ -4,7 +4,7 @@ import { mkdir, writeFile, rm, symlink } from "node:fs/promises"
 import { join } from "node:path"
 import { createRoot } from "solid-js"
 import { treeState } from "../../dist/tree.js"
-import { directory, readSource, limit } from "../../dist/files.js"
+import { directory, folderHint, readSource, limit } from "../../dist/files.js"
 import { tempDirectory } from "../support/temp.js"
 
 async function setup(t) {
@@ -166,4 +166,29 @@ test("only reuse an unchanged root listing, refresh and hidden toggles bypass it
   assert.equal((await list()).length, 1)
   await writeFile(join(root, "b"), "")
   assert.equal((await list()).length, 2)
+})
+
+test("folder hints never present hidden, inaccessible or cancelled entries as empty", async (t) => {
+  const root = await tempDirectory(t)
+  const path = join(root, "visible")
+  const hint = (hidden = false) => folderHint(root, hidden, new AbortController().signal)
+  assert.equal(await hint(), "empty")
+  assert.equal(await folderHint(root, false, AbortSignal.abort()), undefined)
+  assert.equal(await folderHint(path, false, new AbortController().signal), undefined)
+  await writeFile(join(root, ".env"), "")
+  assert.equal(await hint(), "filtered")
+  assert.equal(await hint(true), undefined)
+  await mkdir(path)
+  assert.equal(await hint(), undefined)
+  await symlink(path, join(root, "alias"))
+  assert.equal(await folderHint(join(root, "alias"), false, new AbortController().signal), undefined)
+})
+
+test("refresh respects a folder collapsed while directories are loading", async (t) => {
+  const { tree, parent } = await setup(t)
+  await tree.toggle(parent)
+  const refreshing = tree.refresh()
+  await tree.toggle(parent)
+  await refreshing
+  assert.equal(tree.expanded().has(parent), false)
 })

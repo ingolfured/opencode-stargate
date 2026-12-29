@@ -6,6 +6,7 @@ import { join } from "node:path"
 import {
   directory,
   readSource,
+  UnsupportedPreview,
   flatten,
   selection,
   version,
@@ -15,7 +16,7 @@ import {
   limit,
 } from "../../dist/files.js"
 import { fuzzy, matches, search } from "../../dist/search.js"
-import { submit } from "../../dist/services.js"
+import { homeSender, submit } from "../../dist/services.js"
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "stargate-"))
@@ -143,6 +144,74 @@ test("handoff uses the current session, preserves pasted text, rejects cross-ses
   await assert.rejects(submit(ctx, "two", d, text), /confirmation/)
 })
 
+test("Home waits for a question, targets the original directory and rechecks any retry", async () => {
+  const location = { directory: "/start" }
+  const session = { id: "fresh", location: { ...location } }
+  const creates = [],
+    messages = []
+  const ctx = {
+    location,
+    ui: { model: { current: () => ({ providerID: "local", modelID: "selected", variant: "fast" }) } },
+    client: {
+      session: {
+        create: async (request) => {
+          creates.push(request)
+          return session
+        },
+        get: async ({ sessionID }) => {
+          assert.equal(sessionID, session.id)
+          return session
+        },
+        prompt: async (request) => {
+          messages.push(request)
+          return messages.length === 1 ? {} : { sessionID: session.id }
+        },
+      },
+    },
+  }
+  const send = homeSender(ctx, location.directory, () => true)
+  await assert.rejects(send(" "), /Empty/)
+  assert.equal(creates.length, 0)
+  await assert.rejects(send("Explain"), /confirmation/)
+  assert.deepEqual(creates, [{ location, model: { providerID: "local", id: "selected", variant: "fast" } }])
+  session.location.directory = "/moved"
+  await assert.rejects(send("Explain"), /Session changed/)
+  session.location.directory = location.directory
+  assert.equal(await send("Explain"), session.id)
+  assert.equal(creates.length, 1)
+  assert.deepEqual(messages, Array(2).fill({ sessionID: session.id, text: "Explain" }))
+})
+
+test("a switch away from Home during creation or a remote location prevents delivery", async () => {
+  const location = { directory: "/start" }
+  let focused = true,
+    created = 0,
+    sent = 0
+  const ctx = {
+    location,
+    ui: { model: { current: () => undefined } },
+    client: {
+      session: {
+        create: async () => {
+          focused = false
+          created++
+          return { id: "fresh", location }
+        },
+        prompt: async () => {
+          sent++
+        },
+      },
+    },
+  }
+  const send = homeSender(ctx, location.directory, () => focused)
+  await assert.rejects(send("question"), /Location changed/)
+  focused = true
+  location.workspaceID = "remote"
+  await assert.rejects(send("question"), /Location changed/)
+  assert.equal(created, 1)
+  assert.equal(sent, 0)
+})
+
 test("opening a repo refreshes status and fetches only its configured test remote", async (t) => {
   const { execFile } = await import("node:child_process")
   const { refreshGit } = await import("../../dist/services.js")
@@ -212,4 +281,25 @@ test("preview normalises mixed line endings and excludes the overlong line", asy
   const plain = await readSource(path, root, signal())
   assert.deepEqual(plain.lines, ["literal\r"])
   assert.equal(plain.display, "literal�")
+})
+
+test("unsupported previews are distinct from unsafe paths and read errors", async (t) => {
+  const { root, path } = await fixture(t)
+  for (const [name, content] of [
+    ["paper.PDF", "%PDF-1.7"],
+    ["vector.svg", "<svg/>"],
+    ["image.jpeg", "image"],
+    ["raw.bin", "a\0b"],
+  ]) {
+    const file = join(root, name)
+    await writeFile(file, content)
+    await assert.rejects(readSource(file, root, signal()), UnsupportedPreview)
+  }
+  await symlink(path, join(root, "link.pdf"))
+  await writeFile(join(root, "program.exe"), "a\0b")
+  for (const name of ["missing.pdf", "link.pdf", "src", "program.exe"])
+    await assert.rejects(
+      readSource(join(root, name), root, signal()),
+      (err) => !(err instanceof UnsupportedPreview),
+    )
 })

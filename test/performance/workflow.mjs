@@ -22,14 +22,19 @@ await sandbox(
     await action(ui, alt, tree)
     await action(ui, ctrlP, /Start typing/)
     await action(ui, paste("gts"), /1 result/)
-    await action(ui, enter, highlighted(ui))
+    await action(ui, tab, highlighted(ui))
+    await action(ui, "\x1b[Z", tree)
     for (let i = 1; i <= N; i++) {
       const launch = await action(
         ui,
-        "e",
+        enter,
         (s) => s.includes("VIM") && s.includes("greet(name: string)") && !s.includes("typescript  1:1"),
       )
-      const back = await action(ui, ":q" + enter, highlighted(ui))
+      const back = await action(
+        ui,
+        ":q" + enter,
+        (s) => s.includes("▸ FILES") && s.includes(sample[0]) && ui.colors(sample[0]) >= 3,
+      )
       record("vim", i, { launch, back, ...memory(ui) })
     }
     await action(ui, esc, chat)

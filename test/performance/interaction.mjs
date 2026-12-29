@@ -10,7 +10,7 @@ import {
   ctrlC,
   chat,
   join,
-  enter,
+  tab,
   memory,
   record,
   sandbox,
@@ -89,10 +89,10 @@ await sandbox(async (ui, box) => {
     const n = target + 3
     const keys = String(36 - n) + "k"
     const start = performance.now()
-    await action(ui, keys + enter, painted(ui, target))
+    await action(ui, keys + tab, painted(ui, target))
     const landed = performance.now() - start
     await action(ui, "\x1b[Z", (s) => tree(s))
-    record("enter", i, {
+    record("focusReader", i, {
       landed,
       correct:
         ui.screen().includes("doc" + String(target).padStart(3, "0") + ".ts") &&
