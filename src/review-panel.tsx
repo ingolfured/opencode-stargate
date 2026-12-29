@@ -1,0 +1,1211 @@
+import { reviewNotes } from "./review-notes.js"
+import { sourceLines, type Note, type SourceLine } from "./review-feedback.js"
+import { checkpoint, directory } from "./review-store.js"
+import {
+  type CodeRenderable,
+  type MouseEvent,
+  type DiffRenderable,
+  type LineNumberRenderable,
+  SyntaxStyle,
+  type ScrollBoxRenderable,
+  type KeyEvent,
+  type PasteEvent,
+} from "@opentui/core"
+import {
+  batch,
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Index,
+  onCleanup,
+  onMount,
+  Show,
+  untrack,
+} from "solid-js"
+import type { Props } from "./explorer.js"
+import { dirname } from "node:path"
+import { clamp, label, language } from "./files.js"
+import { character, keyName, pageStep } from "./controls.js"
+import { syntaxRules } from "./syntax.js"
+import { fuzzy } from "./search.js"
+import { fetchRemote } from "./services.js"
+import {
+  branches,
+  compare,
+  detail,
+  lastTurn,
+  nativePatches,
+  repository,
+  scopes,
+  type Comparison,
+  type Layout,
+  type Preview,
+  type Repo,
+  type Scope,
+} from "./review.js"
+import { patchHunks, patchLayout, reviewRows, type ReviewRow } from "./review-tree.js"
+
+type Menu = "source" | "base" | "help" | "files" | "command" | "summary"
+const sources = Object.keys(scopes) as Scope[]
+const help = [
+  "Enter / Tab     Focus the patch or return to files",
+  "j k / ↑ ↓       Move through files or lines",
+  "c               Comment on file, line or selected range",
+  "V               Select lines · c to comment · Esc cancel",
+  "m               Toggle viewed and advance",
+  "R / :review     Review notes and send to agent",
+  "s               Skip a file with a reason",
+  "Ctrl+Enter      Save comment or send from summary",
+  "F2 / :submit    Save locally / send from summary",
+  "n p / Alt+↓ ↑   Next or previous changed file",
+  "[ ]             Previous or next hunk",
+  "f               Toggle patch and full file",
+  "v               Toggle split and unified where wide enough",
+  "d               Diff source and comparison base",
+  "B               Search local and remote branches",
+  "r               Refresh files and fetch configured remotes",
+  "Ctrl+P / /      Find a changed file",
+  "gs              Show Git comparison details",
+  "h l / ← →       Collapse / expand directory",
+  "Ctrl+D/U        Half page down / up",
+  "PgDn / PgUp     Full page down / up",
+  "gg / G          First / last row",
+  ":layout auto    Choose layout by available width",
+  "Alt+E           Switch to Explorer",
+  "Alt+R / /sgr    Toggle Review",
+  "Esc / :q        Close menu or Review",
+  "Ctrl+C          Dismiss a menu or stay in Review",
+]
+const sourceItems = [
+  "All · branch + local changes",
+  "Committed · branch commits only",
+  "Uncommitted · local changes vs HEAD",
+  "Staged · index vs HEAD",
+  "Last turn · latest session turn",
+  "Since last review · changes after feedback",
+  "Base · choose a branch",
+]
+const problem = (e: unknown) =>
+  e instanceof Error && !e.message.startsWith("Command failed")
+    ? label(e.message)
+    : "Git comparison unavailable. Press r to retry or B to change base."
+const plural = (n: number) => n + " file" + (n === 1 ? "" : "s")
+
+export function Review({
+  ctx,
+  panel,
+  switchView,
+  base,
+  sessionDir,
+}: Props & { base: string; sessionDir: string }) {
+  const theme = () => ctx.theme
+  const accent = () => theme().syntax.function
+  const green = () => theme().diff.text.added
+  const red = () => theme().diff.text.removed
+  const muted = () => theme().text.muted
+  const surface = () => theme().background.raised.base
+  const active = () => theme().background.raised.max
+  const syntax = createMemo(() => SyntaxStyle.fromTheme(syntaxRules(theme()), ctx.renderer.nativeScene))
+  const [prefs, save] = ctx.storage.store("review-v1", {
+    initial: {
+      bases: {} as Record<string, string>,
+      positions: {} as Record<string, string>,
+      layout: "auto" as Layout,
+    },
+  })
+  const [layout, setLayout] = createSignal<Layout>(untrack(() => prefs.layout))
+  const [repo, setRepo] = createSignal<Repo>()
+  const [state, setState] = createSignal<Comparison>()
+  const [scope, setScope] = createSignal<Scope>("branch")
+  const [override, setOverride] = createSignal("")
+  const [fetchNote, setFetchNote] = createSignal("")
+  const [error, setError] = createSignal("")
+  const [loading, setLoading] = createSignal(true)
+  const [reading, focus] = createSignal(false)
+  const [full, showFull] = createSignal(false)
+  const [preview, show] = createSignal<Preview>()
+  const [current, select] = createSignal("")
+  const [collapsed, fold] = createSignal(new Set<string>())
+  const [hunk, jump] = createSignal(0)
+  const [menu, openMenu] = createSignal<Menu>()
+  const [choice, choose] = createSignal(0)
+  const [query, type] = createSignal("")
+  const [refs, setRefs] = createSignal<string[]>([])
+  const [refStatus, setRefStatus] = createSignal("")
+  const [height, resize] = createSignal(ctx.renderer.height)
+  const [sequence, seq] = createSignal("")
+  const [hint, say] = createSignal("")
+  const narrow = () => panel.width < 68
+  const left = () => (narrow() ? panel.width : clamp(Math.floor(panel.width * 0.29), 23, 44))
+  const paneWidth = () => (narrow() ? panel.width : panel.width - left() - 1)
+  const rows = () => Math.max(1, height() - 4)
+  const files = createMemo(() => state()?.files ?? [])
+  const totals = createMemo(() => files().reduce((n, f) => [n[0] + f.additions, n[1] + f.deletions], [0, 0]))
+  const tree = createMemo(() => reviewRows(files(), collapsed()))
+  const index = createMemo(() =>
+    Math.max(
+      0,
+      tree().findIndex((r) => r.path === current()),
+    ),
+  )
+  const row = () => tree()[index()]
+  const change = () => row()?.change
+  const first = createMemo(
+    (old: number) => clamp(clamp(old, index() - rows() + 1, index()), 0, tree().length - rows()),
+    0,
+  )
+  const visible = createMemo(() => tree().slice(first(), first() + rows()))
+  const view = () => patchLayout(layout(), paneWidth(), change()?.status ?? "")
+  const hunks = createMemo(() => (full() ? [] : patchHunks(preview()?.text ?? "")))
+  const title = () => {
+    const s = state()
+    if (!s) return scopes[scope()]
+    if (s.scope === "working" || s.scope === "staged")
+      return scopes[s.scope] + (s.head ? " vs HEAD" : " · initial files")
+    if (s.scope === "since") return scopes.since
+    if (s.scope === "turn") return scopes.turn
+    return scopes[s.scope] + " vs " + label(s.base || "no base") + (s.scope === "branch" ? " + local" : "")
+  }
+  const key = (s: Comparison) => JSON.stringify([s.root, s.branch, s.scope, s.base])
+  const positions = new Map<string, string>()
+  let stopped = false,
+    loadJob: AbortController | undefined,
+    fetchJob: AbortController | undefined
+  let native: Promise<void> | undefined
+  let scroll: ScrollBoxRenderable | undefined
+  let timer: ReturnType<typeof setTimeout>,
+    keyTimer: ReturnType<typeof setTimeout>,
+    refreshTimer: ReturnType<typeof setTimeout>
+  function notice(s: string) {
+    clearTimeout(timer)
+    say(s)
+    timer = setTimeout(() => say(""), 2400)
+  }
+  const [cursor, moveLine] = createSignal(0)
+  const [visual, selectFrom] = createSignal<number>()
+  const lines = createMemo(() => sourceLines(preview()?.text || "", full(), change()?.status === "D"))
+  const line = () => lines()[cursor()]
+  const lineTitle = () => {
+    const l = line()
+    if (!l || !reading()) return ""
+    const a = visual() === undefined ? undefined : lines()[visual()!]
+    return "  ·  " + (a ? a.side + " " + a.line + " → " : "") + l.side + " " + l.line
+  }
+  let visiting: Note | undefined
+  function visit(n: Note) {
+    visiting = n
+    showFull(!!n.full)
+    focus(!!n.anchor)
+    fold(new Set<string>())
+    setScope(n.scope)
+    if (n.scope === "branch" || n.scope === "committed") setOverride(n.base)
+    void refresh(undefined, n.file)
+  }
+  const feedback = reviewNotes({
+    ctx,
+    panel,
+    switchView,
+    sessionDir,
+    height,
+    state,
+    change,
+    preview,
+    reading,
+    full,
+    lines,
+    cursor,
+    visual,
+    cancel: () => selectFrom(undefined),
+    pick,
+    visit,
+    notice,
+    reload: schedule,
+  })
+  const locked = () => !!(feedback.open() || feedback.busy())
+  const blocks = new Map<number, DiffRenderable | LineNumberRenderable>()
+  function sides(hunk: number) {
+    const block = blocks.get(hunk)
+    if (!block || block.isDestroyed) return []
+    return "getLineNumbers" in block
+      ? [block]
+      : block.getChildren().filter((c): c is LineNumberRenderable => "getLineNumbers" in c)
+  }
+  function rendered(l: SourceLine) {
+    const parts = sides(l.hunk)
+    const side = parts.length === 1 ? parts[0] : parts[l.side === "old" ? 0 : 1]
+    if (!side) return
+    if (parts.length === 1) return { side, ix: l.row }
+    for (const [ix, num] of side.getLineNumbers()) if (num === l.line) return { side, ix }
+  }
+  function sourceRows(side: LineNumberRenderable) {
+    const code = side.getChildren().find((c): c is CodeRenderable => "lineInfo" in c)
+    return code?.lineInfo.lineSources
+  }
+  function clickLine(hunk: number, x: number, y: number) {
+    if (locked() || menu()) return
+    const parts = sides(hunk)
+    const side = parts.find((s) => x >= s.x && x < s.x + s.width)
+    if (!side) return
+    const ix = sourceRows(side)?.[y - side.y] ?? y - side.y
+    const number = side.getLineNumbers().get(ix)
+    const i = lines().findIndex(
+      (l) =>
+        l.hunk === hunk &&
+        (parts.length === 1
+          ? l.row === ix
+          : l.line === number && (parts[0] === side ? l.side === "old" : l.side === "new")),
+    )
+    if (i < 0) return
+    focus(true)
+    moveLine(i)
+  }
+  let restoreColors: (() => void)[] = []
+  function paint(reveal: boolean) {
+    for (const undo of restoreColors) undo()
+    restoreColors = []
+    const selected = line()
+    if (!selected) return
+    const a = visual() ?? cursor(),
+      b = cursor()
+    const icons = feedback.notes().get(current()) ?? []
+    const targets = new Map<number, "note" | "current" | "selection">()
+    for (const note of icons) {
+      const loc = note.anchor
+      if (!loc) continue
+      const i = lines().findIndex(
+        (l) => l.side === loc.side && l.line === loc.first && l.text === loc.excerpt[0],
+      )
+      if (i >= 0) targets.set(i, "note")
+    }
+    if (reading()) {
+      for (let i = Math.min(a, b); i <= Math.max(a, b) && i < Math.min(a, b) + 100; i++)
+        targets.set(i, "selection")
+      targets.set(b, "current")
+    }
+    const colors = new Map<LineNumberRenderable, ReturnType<LineNumberRenderable["getLineColors"]>>()
+    for (const [i, kind] of targets) {
+      const row = rendered(lines()[i])
+      if (!row) continue
+      const { side, ix } = row
+      if (!colors.has(side)) colors.set(side, side.getLineColors())
+      const { gutter, content } = colors.get(side)!
+      const prev = { gutter: gutter.get(ix), content: content.get(ix) }
+      side.setLineColor(ix, {
+        gutter:
+          kind === "note" ? theme().syntax.number : kind === "current" ? accent() : theme().syntax.keyword,
+        content: kind === "selection" || visual() !== undefined ? active() : prev.content,
+      })
+      restoreColors.push(() => {
+        if (!side.isDestroyed) side.setLineColor(ix, prev)
+      })
+      if (reveal && kind === "current" && scroll && !scroll.isDestroyed) {
+        const visualRow = sourceRows(side)?.indexOf(ix) ?? ix
+        const pos = side.y - scroll.y + (visualRow < 0 ? ix : visualRow)
+        if (pos < 0) scroll.scrollBy(pos)
+        else if (pos >= scroll.height) scroll.scrollBy(pos - scroll.height + 1)
+      }
+    }
+  }
+  createEffect(() => {
+    const selected = line()
+    const showCursor = reading()
+    visual()
+    view()
+    paneWidth()
+    feedback.notes()
+    if (selected) jump(selected.hunk)
+    let ended = false
+    const draw = () => {
+      if (!ended && !stopped) untrack(() => paint(showCursor))
+    }
+    ctx.renderer.once("frame", draw)
+    const timer = setTimeout(draw, 55)
+    onCleanup(() => {
+      ended = true
+      clearTimeout(timer)
+    })
+  })
+  function goLine(i: number) {
+    const ix = clamp(i, 0, lines().length - 1)
+    if (visual() !== undefined && Math.abs(ix - visual()!) >= 100) return notice("Select up to 100 lines")
+    moveLine(ix)
+  }
+  function remember() {
+    const s = state()
+    if (s && change()) positions.set(key(s), current())
+  }
+  async function refreshRemote(info: Repo, force: boolean) {
+    fetchJob?.abort()
+    const { signal } = (fetchJob = new AbortController())
+    const baseRef = override() || info.defaultBase
+    const remote = baseRef.includes("/") ? baseRef.split("/")[0] : "origin"
+    const targets = [...new Set([info.remote, remote])].filter((r) => r && r !== ".")
+    const requests = await Promise.all(targets.map((r) => fetchRemote(info.root, r, signal, force)))
+    if (signal.aborted) return
+    const notes = requests.filter((r) => r.note)
+    if (!notes.some((n) => n.active)) {
+      setFetchNote(notes.length ? "Fetched · cached" : "Local refs")
+      return
+    }
+    setFetchNote("Fetching…")
+    const done = await Promise.all(notes.map((n) => n.active ?? n.note))
+    if (signal.aborted) return
+    setFetchNote(done.some((n) => n.includes("failed")) ? "Fetch failed · cached" : "Fetched")
+    if (done.includes("Fetched")) void refresh()
+  }
+  async function refresh(fetch?: "open" | "force", preferred?: string) {
+    if (feedback.defer()) return
+    remember()
+    loadJob?.abort()
+    const { signal } = (loadJob = new AbortController())
+    setLoading(true)
+    setError("")
+    let mode = scope()
+    try {
+      const info = await repository(base, signal)
+      if (signal.aborted) return
+      const saved = await feedback.restore(info)
+      if (signal.aborted || feedback.defer()) return
+      const old = repo()
+      if (!old || old.root !== info.root || old.branch !== info.branch) {
+        mode = saved.snapshot ? "since" : "branch"
+        setScope(mode)
+        setOverride(prefs.bases[info.root] ?? "")
+        fold(new Set<string>())
+        setState(undefined)
+      }
+      setRepo(info)
+      if (fetch)
+        void refreshRemote(info, fetch === "force").catch(() => {
+          if (!stopped) setFetchNote("Fetch unavailable")
+        })
+      const result =
+        mode === "turn"
+          ? await lastTurn(info, ctx.client, panel.sessionID, signal)
+          : await compare(info, mode, override(), signal, checkpoint(directory(info), saved.snapshot))
+      if (signal.aborted || !(await feedback.prepare(result, saved, signal))) return
+      const target =
+        preferred ??
+        (state() && key(state()!) === key(result)
+          ? current()
+          : (positions.get(key(result)) ?? prefs.positions[key(result)]))
+      native = nativePatches(result, ctx.client, signal)
+      void native.catch(() => {})
+      batch(() => {
+        setState(result)
+        const list = tree()
+        const picked = list.find((r) => r.path === target) ?? list.find((r) => r.change) ?? list[0]
+        select(picked?.path ?? "")
+        if (!picked?.change) focus(false)
+      })
+    } catch (e) {
+      if (!signal.aborted) {
+        setState(undefined)
+        setError(problem(e))
+        focus(false)
+      }
+    } finally {
+      if (!signal.aborted) setLoading(false)
+    }
+  }
+  function schedule() {
+    clearTimeout(refreshTimer)
+    refreshTimer = setTimeout(() => void refresh(), 200)
+  }
+  onMount(() => void refresh("open"))
+  const session = panel.sessionID
+  const startDir = session ? ctx.data.session.get(session)?.location.directory : undefined
+  createEffect((previous) => {
+    if (!session) return
+    if (ctx.data.session.get(session)?.location.directory !== startDir) {
+      panel.close()
+      return
+    }
+    const status = ctx.data.session.status(session)
+    if (previous === "running" && status === "idle") schedule()
+    return status
+  })
+  onCleanup(ctx.data.on("filesystem.changed", schedule))
+  onCleanup(() => {
+    stopped = true
+    remember()
+    const chosen = layout()
+    void save((p) => {
+      p.layout = chosen
+      for (const [id, path] of positions) p.positions[id] = path
+    }).catch(() => {})
+    loadJob?.abort()
+    fetchJob?.abort()
+    clearTimeout(refreshTimer)
+    clearTimeout(timer)
+    clearTimeout(keyTimer)
+    syntax().destroy()
+  })
+
+  let lastSelection = 0,
+    lastFile: string | undefined,
+    lastScope: Scope | undefined,
+    lastFull = false
+  createEffect(() => {
+    const item = change(),
+      comparison = state(),
+      file = full()
+    const old = untrack(() => (scroll && !scroll.isDestroyed ? scroll.scrollTop : 0))
+    const at = untrack(cursor)
+    const keep = item && item.file === lastFile && comparison?.scope === lastScope && file === lastFull
+    lastFile = item?.file
+    lastScope = comparison?.scope
+    lastFull = file
+    blocks.clear()
+    show(undefined)
+    moveLine(0)
+    selectFrom(undefined)
+    jump(0)
+    if (!item || !comparison) return
+    const c = new AbortController()
+    const pending = native
+    const rapid = performance.now() - lastSelection < 95
+    lastSelection = performance.now()
+    async function load() {
+      if (!item || !comparison) return
+      try {
+        if (!file && pending) await Promise.race([pending, new Promise((resolve) => setTimeout(resolve, 85))])
+        if (c.signal.aborted) return
+        const result = await detail(comparison, item, file, c.signal)
+        if (c.signal.aborted) return
+        show(result)
+        if (visiting) {
+          const n = visiting
+          visiting = undefined
+          const a = n.anchor
+          if (n.file !== item.file) notice("File no longer in this comparison")
+          else if (a) {
+            const ix = lines().findIndex(
+              (l) => l.side === a.side && l.line === a.first && l.text === a.excerpt[0],
+            )
+            if (ix >= 0) moveLine(ix)
+            else notice("Needs recheck · anchor has changed")
+          }
+        } else if (keep) goLine(at)
+        if (keep && old)
+          ctx.renderer.once("frame", () => {
+            if (!c.signal.aborted && scroll && !scroll.isDestroyed) scroll.scrollTo(old)
+          })
+      } catch (e) {
+        if (!c.signal.aborted)
+          show({
+            text: "",
+            message:
+              e instanceof Error && e.message.startsWith("Command failed")
+                ? "Patch unavailable · r retry"
+                : problem(e),
+          })
+      }
+    }
+    const delay = setTimeout(load, rapid ? 40 : 0)
+    onCleanup(() => {
+      c.abort()
+      clearTimeout(delay)
+    })
+  })
+  function move(i: number) {
+    const r = tree()[clamp(i, 0, tree().length - 1)]
+    if (r) select(r.path)
+  }
+  function pick(file: string) {
+    batch(() => {
+      if (collapsed().size) {
+        const opened = new Set(collapsed())
+        for (const dir of opened) if (file.startsWith(dir + "/")) opened.delete(dir)
+        if (opened.size !== collapsed().size) fold(opened)
+      }
+      select(file)
+    })
+  }
+  function next(by: number) {
+    const list = files()
+    if (!list.length) return
+    const i = list.findIndex((f) => f.file === current())
+    pick(list[((i === -1 && by < 0 ? 0 : i) + by + list.length) % list.length].file)
+  }
+  function toggle(r?: ReviewRow) {
+    if (!r) return
+    if (r.change) {
+      focus(true)
+      return
+    }
+    const next = new Set(collapsed())
+    if (!next.delete(r.path)) next.add(r.path)
+    fold(next)
+  }
+  function goHunk(by: number) {
+    if (!hunks().length) return
+    const n = clamp(hunk() + by, 0, hunks().length - 1)
+    jump(n)
+    goLine(lines().findIndex((l) => l.hunk === n))
+    focus(true)
+    if (scroll && !scroll.isDestroyed) scroll.scrollChildIntoView("review-hunk-" + n, { align: "start" })
+  }
+  function toggleLayout() {
+    if (full() || !change()) return
+    if (["A", "D"].includes(change()!.status)) return notice("Added and deleted files use unified view")
+    if (paneWidth() < 72) return notice("Widen the terminal for split view")
+    setLayout(view() === "split" ? "unified" : "split")
+  }
+  function dialog(kind?: Menu) {
+    seq("")
+    type("")
+    say("")
+    choose(kind === "source" ? sources.indexOf(scope()) : 0)
+    openMenu(kind)
+  }
+  const summary = createMemo(() => {
+    const s = state()
+    if (!s) return [error() || "Reading repository…"]
+    const u = s.upstream
+    return [
+      "Branch   " + label(s.branch),
+      "Upstream " +
+        (!u
+          ? "No upstream"
+          : label(u.name) +
+            (u.ahead === undefined ? " · Unknown" : " · " + u.ahead + " ahead · " + u.behind + " behind")),
+      "Review   " + title(),
+      "Base     " + (s.ahead === undefined ? "—" : s.ahead + " ahead · " + s.behind + " behind"),
+      "From     " + (s.from.slice(0, 12) || "—"),
+      "HEAD     " + (s.head.slice(0, 12) || "—"),
+      "Changes  " + plural(s.files.length) + "   +" + totals()[0] + " −" + totals()[1],
+      ...(s.scope === "turn" ? [] : ["Index    " + s.staged + " staged · d to inspect"]),
+      "Remote   " + (fetchNote() || "Local refs"),
+      "Root     " + label(s.root),
+    ]
+  })
+  const matches = createMemo(() =>
+    menu() === "files"
+      ? files()
+          .map((f) => ({ file: f.file, score: fuzzy(query(), f.file) }))
+          .filter((f) => Number.isFinite(f.score))
+          .sort((a, b) => b.score - a.score)
+          .map((f) => f.file)
+      : [],
+  )
+  const items = () =>
+    menu() === "source"
+      ? sourceItems
+      : menu() === "base"
+        ? refs()
+        : menu() === "files"
+          ? matches()
+          : menu() === "summary"
+            ? summary()
+            : menu() === "help"
+              ? help
+              : []
+  const maxItems = () => Math.max(1, Math.min(14, rows() - 5))
+  const start = () => clamp(choice() - maxItems() + 2, 0, items().length - maxItems())
+  createEffect(() => {
+    const root = repo()?.root
+    if (menu() !== "base" || !root) return
+    const q = query()
+    const c = new AbortController()
+    setRefs([])
+    setRefStatus("Reading branches…")
+    const timer = setTimeout(
+      () =>
+        void branches(root, q, ctx.client, c.signal)
+          .then((list) => {
+            if (c.signal.aborted) return
+            setRefs(list)
+            setRefStatus(list.length ? "" : "No matching branches")
+          })
+          .catch(() => {
+            if (!c.signal.aborted) setRefStatus("Branches unavailable")
+          }),
+      q ? 70 : 0,
+    )
+    onCleanup(() => {
+      clearTimeout(timer)
+      c.abort()
+    })
+  })
+  function accept(i: number) {
+    const active = menu(),
+      value = items()[i]
+    if (active === "command") {
+      const cmd = query().trim()
+      dialog()
+      if (cmd === "q" || cmd === "sgr") panel.close()
+      else if (cmd === "review") feedback.summary()
+      else if (cmd === "scope") dialog("source")
+      else if (cmd === "layout auto") setLayout("auto")
+      else notice(":q   :scope   :review   :layout auto")
+      return
+    }
+    if (active === "files" && query() === "sgr") return panel.close()
+    if (!value) return
+    if (active === "source") {
+      if (i === sources.length) return dialog("base")
+      remember()
+      setScope(sources[i])
+      setState(undefined)
+      fold(new Set<string>())
+      showFull(false)
+      focus(false)
+      void refresh()
+    } else if (active === "base" && repo()) {
+      const root = repo()!.root
+      setOverride(value)
+      void save((p) => {
+        p.bases[root] = value
+      }).catch(() => notice("Could not save base"))
+      if (scope() !== "committed") setScope("branch")
+      remember()
+      setState(undefined)
+      fold(new Set<string>())
+      focus(false)
+      void refresh("open")
+    } else if (active === "files") pick(value)
+    else return
+    dialog()
+  }
+  function modalKey(e: KeyEvent, key: string) {
+    const input = menu() === "base" || menu() === "files" || menu() === "command"
+    if (key === "escape" || key === "ctrl+c" || (!input && key === "?") || key === "f1") return dialog()
+    if (key === "return") {
+      if (!e.repeated) accept(choice())
+      return
+    }
+    const step =
+      key === "down" || key === "ctrl+n" || (!input && key === "j")
+        ? 1
+        : key === "up" || key === "ctrl+p" || (!input && key === "k")
+          ? -1
+          : pageStep(key, maxItems())
+    if (step) return choose(clamp(choice() + step, 0, items().length - 1))
+    if (!input) return
+    if (key === "backspace") type((q) => Array.from(q).slice(0, -1).join(""))
+    else if (key === "ctrl+w") type("")
+    else if (!e.ctrl && !e.meta && character(e)) type((q) => (q + character(e)).slice(0, 256))
+    choose(0)
+  }
+  function onKey(e: KeyEvent) {
+    if (!panel.focused || e.eventType === "release") return
+    e.preventDefault()
+    e.stopPropagation()
+    const key = keyName(e)
+    if (locked()) return feedback.key(e)
+    if (menu()) return modalKey(e, key)
+    if (visual() !== undefined) {
+      if (["ctrl+c", "escape", "V"].includes(key)) {
+        selectFrom(undefined)
+        feedback.thaw()
+        return
+      }
+      if (
+        ![
+          "c",
+          "j",
+          "k",
+          "up",
+          "down",
+          "g",
+          "G",
+          "ctrl+u",
+          "ctrl+d",
+          "pageup",
+          "pagedown",
+          "?",
+          "f1",
+        ].includes(key)
+      )
+        return notice("c Comment  Esc Cancel selection")
+    }
+    if (e.meta || e.option) {
+      if (e.name === "r" && !e.repeated) panel.close()
+      if (e.name === "e" && !e.repeated) switchView()
+      if (e.name === "up" || e.name === "down") next(e.name === "up" ? -1 : 1)
+      return
+    }
+    if (
+      e.repeated &&
+      !["j", "k", "down", "up", "n", "p", "ctrl+d", "ctrl+u", "pageup", "pagedown"].includes(key)
+    )
+      return
+    const prefix = sequence()
+    seq("")
+    if (key === "g" && !prefix) {
+      seq("g")
+      clearTimeout(keyTimer)
+      keyTimer = setTimeout(() => seq(""), 1000)
+      return
+    }
+    if (key === "s" && prefix) return dialog("summary")
+    if (key === "escape") return panel.close()
+    if (key === "ctrl+c") return
+    if (key === "?" || key === "f1") return dialog("help")
+    if (key === ":") return dialog("command")
+    if (key === "R") return feedback.summary()
+    if (key === "m") return feedback.mark()
+    if (key === "s") return feedback.comment(true)
+    if (key === "c") return feedback.comment()
+    if (key === "V" && line()) {
+      focus(true)
+      selectFrom(cursor())
+      return
+    }
+    if (key === "d") return dialog("source")
+    if (key === "B") return dialog("base")
+    if (key === "/" || key === "ctrl+p") return dialog("files")
+    if (key === "r") return void refresh("force")
+    if (key === "f" && change() && scope() !== "turn") {
+      showFull(!full())
+      return
+    }
+    if (key === "v") return toggleLayout()
+    if (key === "n" || key === "p") return next(key === "n" ? 1 : -1)
+    if (key === "[" || key === "]") return goHunk(key === "]" ? 1 : -1)
+    if (key === "tab" || key === "backtab" || key === "return") {
+      if (reading()) focus(false)
+      else if (change()) focus(true)
+      else if (key === "return") toggle(row())
+      return
+    }
+    const home = prefix === "g" && key === "g",
+      end = key === "G"
+    const by = key === "down" || key === "j" ? 1 : key === "up" || key === "k" ? -1 : pageStep(key, rows())
+    if (reading()) {
+      if (!scroll || scroll.isDestroyed) return
+      if (home || end) goLine(end ? lines().length - 1 : 0)
+      else if (by) goLine(cursor() + by)
+      return
+    }
+    const r = row()
+    if (!r) return
+    if (home || end) return move(end ? tree().length - 1 : 0)
+    if (by) return move(index() + by)
+    if (key === "h" || key === "left") {
+      if (!r.change && !collapsed().has(r.path)) toggle(r)
+      else if (dirname(r.path) !== ".") select(dirname(r.path))
+    }
+    if ((key === "l" || key === "right") && !r.change) {
+      if (collapsed().has(r.path)) toggle(r)
+      else move(index() + 1)
+    }
+  }
+  function paste(e: PasteEvent) {
+    if (!panel.focused) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (locked()) return feedback.paste(new TextDecoder().decode(e.bytes))
+    if (["files", "base", "command"].includes(menu() ?? "")) {
+      type((q) => (q + label(new TextDecoder().decode(e.bytes))).slice(0, 256))
+      choose(0)
+    }
+  }
+  ctx.renderer.keyInput.prependListener("keypress", onKey)
+  ctx.renderer.keyInput.prependListener("paste", paste)
+  onCleanup(() => {
+    ctx.renderer.keyInput.off("keypress", onKey)
+    ctx.renderer.keyInput.off("paste", paste)
+  })
+
+  const message = () =>
+    error() ||
+    state()?.problem ||
+    (loading() && !state()
+      ? "Comparing changes…"
+      : !files().length
+        ? "No " +
+          (scope() === "working" ? "uncommitted " : scope() === "staged" ? "staged " : "") +
+          "changes in " +
+          title() +
+          "." +
+          (scope() === "since" && feedback.all() ? "  " + feedback.all() : "")
+        : !change()
+          ? "Choose a changed file."
+          : preview()?.message || "Loading patch…")
+  const path = () => (change()?.previous ? label(change()!.previous! + " → " + current()) : label(current()))
+  const statusColor = (status?: string) =>
+    status === "D" ? red() : status === "A" ? green() : theme().syntax.number
+  const footer = () => {
+    if (menu() === "help" || menu() === "summary") return "↑↓ Scroll"
+    if (menu()) return menu() === "command" ? "Enter Run" : "↑↓ Move  Enter Choose"
+    if (visual() !== undefined) return "j/k Select  c Comment  Esc Cancel"
+    if (narrow()) return reading() ? "Tab Files  n/p File  f Toggle" : "Enter Read  d Source  B Base"
+    if (reading())
+      return full()
+        ? "Tab Files  V Select  c Comment  m Viewed  f Diff  R Review"
+        : "Tab Files  V Select  c Comment  m Viewed  R Review  [ ] Hunk"
+    return "Enter Read  m Viewed  c Comment  R Review  d Source  B Base"
+  }
+  function Content(props: { data: Preview }) {
+    return (
+      <scrollbox
+        width="100%"
+        height="100%"
+        ref={(el) => {
+          scroll = el
+        }}
+        scrollX={false}
+      >
+        <Show
+          when={full()}
+          fallback={
+            <For each={hunks()}>
+              {(part, i) => (
+                <>
+                  <box id={"review-hunk-" + i()} height={1} flexShrink={0} backgroundColor={surface()}>
+                    <text truncate fg={theme().diff.text.hunkHeader}>
+                      {" " + part.header}
+                    </text>
+                  </box>
+                  <diff
+                    ref={(el: DiffRenderable) => {
+                      blocks.set(i(), el)
+                    }}
+                    onMouseDown={(e: MouseEvent) => clickLine(i(), e.x, e.y)}
+                    diff={part.patch}
+                    view={view()}
+                    filetype={language(current())}
+                    width="100%"
+                    flexShrink={0}
+                    wrapMode="char"
+                    syntaxStyle={syntax()}
+                    showLineNumbers={true}
+                    fg={theme().text.base}
+                    addedBg={theme().diff.background.added}
+                    removedBg={theme().diff.background.removed}
+                    contextBg={theme().diff.background.context}
+                    addedSignColor={theme().diff.highlight.added}
+                    removedSignColor={theme().diff.highlight.removed}
+                    lineNumberFg={theme().diff.lineNumber.text}
+                    lineNumberBg={theme().diff.background.context}
+                    addedLineNumberBg={theme().diff.lineNumber.background.added}
+                    removedLineNumberBg={theme().diff.lineNumber.background.removed}
+                  />
+                </>
+              )}
+            </For>
+          }
+        >
+          <Show when={props.data.message}>
+            <text fg={muted()}>{props.data.message}</text>
+          </Show>
+          <line_number
+            ref={(el: LineNumberRenderable) => {
+              blocks.set(0, el)
+            }}
+            onMouseDown={(e: MouseEvent) => clickLine(0, e.x, e.y)}
+            width="100%"
+            fg={muted()}
+            paddingRight={2}
+          >
+            <code
+              content={props.data.text}
+              fg={theme().text.base}
+              filetype={language(current())}
+              wrapMode="char"
+              syntaxStyle={syntax()}
+              conceal={false}
+            />
+          </line_number>
+        </Show>
+      </scrollbox>
+    )
+  }
+  return (
+    <box
+      flexDirection="column"
+      flexGrow={1}
+      minHeight={0}
+      backgroundColor={theme().background.base}
+      onSizeChange={function () {
+        resize(this.height)
+      }}
+    >
+      <box
+        height={1}
+        flexDirection="row"
+        gap={2}
+        paddingX={1}
+        backgroundColor={surface()}
+        onMouseDown={() => {
+          if (!menu() && !locked()) dialog("summary")
+        }}
+      >
+        <text flexShrink={0} fg={accent()}>
+          <b>✧ STARGATE</b>
+        </text>
+        <text flexShrink={0} fg={theme().syntax.keyword}>
+          Review
+        </text>
+        <box flexGrow={1} minWidth={0}>
+          <text truncate fg={theme().text.base}>
+            {(repo() ? label(repo()!.branch) + "  ·  " : "") +
+              title() +
+              (panel.width >= 118 && repo()?.upstream?.ahead !== undefined
+                ? "  ·  ↑" + repo()!.upstream!.ahead + " ↓" + repo()!.upstream!.behind + " upstream"
+                : "")}
+          </text>
+        </box>
+        <Show when={panel.width > 78}>
+          <text fg={muted()}>{loading() ? "Comparing…" : fetchNote()}</text>
+        </Show>
+      </box>
+      <box flexDirection="row" flexGrow={1} minHeight={0}>
+        <Show when={!narrow() || !reading()}>
+          <box
+            width={left()}
+            backgroundColor={surface()}
+            overflow="hidden"
+            onMouseScroll={(e) => {
+              if (!menu() && !locked() && visual() === undefined) {
+                focus(false)
+                move(index() + (e.scroll?.direction === "up" ? -3 : 3))
+              }
+            }}
+          >
+            <box height={1} paddingX={1} flexDirection="row" gap={1}>
+              <text fg={reading() ? muted() : accent()}>
+                <b>{reading() ? "CHANGES" : "▸ CHANGES"}</b>
+              </text>
+              <box flexGrow={1} />
+              <text fg={muted()}>{state() && !state()?.problem ? plural(files().length) : ""}</text>
+            </box>
+            <Index each={visible()}>
+              {(r) => {
+                const selected = () => r().path === current()
+                return (
+                  <box
+                    height={1}
+                    paddingRight={1}
+                    flexDirection="row"
+                    gap={1}
+                    backgroundColor={selected() ? active() : surface()}
+                    onMouseDown={() => {
+                      if (menu() || locked() || visual() !== undefined) return
+                      focus(false)
+                      select(r().path)
+                      if (!r().change) toggle(r())
+                    }}
+                  >
+                    <text fg={accent()}>
+                      {(selected() ? "▎" : " ") + " ".repeat(Math.min(r().depth * 2, Math.floor(left() / 3)))}
+                    </text>
+                    <box flexGrow={1} minWidth={0}>
+                      <text truncate fg={r().change ? theme().text.base : accent()}>
+                        {(r().change ? "" : collapsed().has(r().path) ? "▶ " : "▼ ") + label(r().name)}
+                      </text>
+                    </box>
+                    <Show when={feedback.notes().get(r().path)?.length}>
+                      <text
+                        fg={theme().syntax.number}
+                        onMouseDown={(e) => {
+                          e.stopPropagation()
+                          if (!locked()) feedback.summary()
+                        }}
+                      >
+                        ●
+                      </text>
+                    </Show>
+                    <Show
+                      when={feedback.marks().viewed.has(r().path) || feedback.marks().skipped.has(r().path)}
+                    >
+                      <text fg={green()}>{feedback.marks().skipped.has(r().path) ? "–" : "✓"}</text>
+                    </Show>
+                    <text fg={statusColor(r().change?.status)}>{r().change?.status ?? ""}</text>
+                  </box>
+                )
+              }}
+            </Index>
+            <Show when={narrow() && !files().length}>
+              <box padding={1}>
+                <text fg={muted()}>{message()}</text>
+              </box>
+            </Show>
+          </box>
+        </Show>
+        <Show when={!narrow()}>
+          <box width={1} backgroundColor={theme().border.base} />
+        </Show>
+        <Show when={!narrow() || reading()}>
+          <box
+            flexGrow={1}
+            minWidth={0}
+            minHeight={0}
+            overflow="hidden"
+            onMouseDown={() => {
+              if (!menu() && !locked() && change()) focus(true)
+            }}
+          >
+            <box
+              height={1}
+              backgroundColor={reading() ? active() : surface()}
+              flexDirection="row"
+              paddingX={1}
+              gap={1}
+            >
+              <text fg={accent()}>
+                <b>{(reading() ? "▸ " : "") + (full() ? "FILE" : "DIFF")}</b>
+              </text>
+              <box flexGrow={1} minWidth={0}>
+                <text truncate fg={theme().text.base}>
+                  {path() + lineTitle()}
+                </text>
+              </box>
+              <Show when={change()}>
+                <text fg={green()}>{"+" + change()!.additions}</text>
+                <text fg={red()}>{"−" + change()!.deletions}</text>
+              </Show>
+            </box>
+            <box flexGrow={1} minHeight={0} overflow="hidden">
+              <Show
+                when={preview()?.text ? preview() : undefined}
+                keyed
+                fallback={
+                  <box padding={2} gap={1}>
+                    <text fg={theme().text.base}>{message()}</text>
+                    <Show when={!loading() && !change()}>
+                      <text fg={muted()}>d Change source B Choose base r Refresh</text>
+                    </Show>
+                  </box>
+                }
+              >
+                {(data) => <Content data={data} />}
+              </Show>
+            </box>
+          </box>
+        </Show>
+      </box>
+      <box
+        height={1}
+        paddingX={1}
+        flexDirection="row"
+        gap={1}
+        backgroundColor={surface()}
+        onMouseDown={() => {
+          if (!menu() && !locked()) dialog("summary")
+        }}
+      >
+        <Show when={state() && !state()?.problem}>
+          <text
+            flexShrink={0}
+            fg={accent()}
+            onMouseDown={(e) => {
+              e.stopPropagation()
+              if (!locked() && !menu()) feedback.summary()
+            }}
+          >
+            {feedback.counter()}
+          </text>
+          <text fg={green()}>{"+" + totals()[0]}</text>
+          <text fg={red()}>{"−" + totals()[1]}</text>
+          <box flexGrow={1} minWidth={0}>
+            <text truncate fg={muted()}>
+              {(state()?.staged ? state()!.staged + " staged · " : "") +
+                (state()?.behind === undefined
+                  ? ""
+                  : state()!.ahead +
+                    " ahead  " +
+                    state()!.behind +
+                    " behind" +
+                    (panel.width > 106 ? " " + label(state()!.base) : ""))}
+            </text>
+          </box>
+          <text fg={muted()}>
+            {!full() && change()
+              ? (hunks().length > 1 ? "Hunk " + (hunk() + 1) + "/" + hunks().length + "   " : "") +
+                (view() === "split" ? "Split" : "Unified") +
+                (layout() === "auto" ? " (auto)" : "")
+              : ""}
+          </text>
+        </Show>
+        <Show when={!state() || state()?.problem}>
+          <text truncate fg={muted()}>
+            {error() || state()?.problem || "Reading Git worktree…"}
+          </text>
+        </Show>
+      </box>
+      <box height={1} paddingX={1} gap={2} flexDirection="row">
+        <text fg={theme().syntax.keyword}>
+          <b>{visual() !== undefined ? "VISUAL" : reading() ? (full() ? "FILE" : "PATCH") : "REVIEW"}</b>
+        </text>
+        <box flexGrow={1} minWidth={0}>
+          <text truncate fg={muted()}>
+            {feedback.busy() || hint() || footer()}
+          </text>
+        </box>
+        <text fg={accent()}>{sequence()}</text>
+        <text
+          fg={accent()}
+          onMouseDown={() => {
+            if (!locked()) dialog(menu() ? undefined : "help")
+          }}
+        >
+          {menu() ? "Esc Back" : "? Help"}
+        </text>
+      </box>
+      <feedback.Overlay />
+      <Show when={menu()}>
+        <box
+          position="absolute"
+          left="5%"
+          width="90%"
+          top={2}
+          paddingX={1}
+          border
+          borderColor={accent()}
+          backgroundColor={surface()}
+          onMouseScroll={(e) => {
+            e.stopPropagation()
+            choose(clamp(choice() + (e.scroll?.direction === "up" ? -2 : 2), 0, items().length - 1))
+          }}
+        >
+          <text truncate fg={accent()}>
+            <b>
+              {
+                {
+                  source: "Diff source",
+                  base: "Base branch",
+                  help: "Review shortcuts",
+                  files: "Changed files",
+                  summary: "Git summary",
+                  command: "Command",
+                }[menu()!]
+              }
+            </b>
+          </text>
+          <Show when={["base", "files", "command"].includes(menu()!)}>
+            <text truncate fg={theme().text.base}>
+              {(menu() === "command" ? ": " : "› ") + query() + "▏"}
+            </text>
+          </Show>
+          <Show when={menu() === "base" && !refs().length}>
+            <text fg={muted()}>{refStatus()}</text>
+          </Show>
+          <Show when={menu() === "files" && !items().length}>
+            <text fg={muted()}>No matching changes</text>
+          </Show>
+          <Index each={items().slice(start(), start() + maxItems())}>
+            {(entry, i) => (
+              <box
+                height={1}
+                backgroundColor={choice() === start() + i ? active() : surface()}
+                onMouseDown={() => accept(start() + i)}
+              >
+                <text truncate fg={choice() === start() + i ? accent() : theme().text.base}>
+                  {(choice() === start() + i ? "▸ " : "  ") + label(entry())}
+                </text>
+              </box>
+            )}
+          </Index>
+          <text fg={muted()}>
+            {(items().length > maxItems() ? choice() + 1 + "/" + items().length + "   " : "") +
+              "↑↓ Scroll   Esc Back"}
+          </text>
+        </box>
+      </Show>
+    </box>
+  )
+}

@@ -26,6 +26,7 @@
     "verify": "npm run check && npm run test:e2e",
     "prepack": "npm run build",
     "package:preview": "npm run verify && node scripts/pack.mjs --save",
+    "bench:feedback": "npm run build && node test/performance/feedback.mjs",
     "perf:review": "npm run build && node test/performance/review.mjs",
     "test:large": "npm run build && node --conditions=browser test/performance/large.mjs"
   },

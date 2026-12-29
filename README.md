@@ -6,7 +6,7 @@
 
 Stargate opens a fullscreen file tree in OpenCode. Browse highlighted source and rendered Markdown, press `Enter` to edit in Vim, or press `Tab` to read and copy lines for the agent.
 
-This preview covers **Milestone 1.5 · Explorer, file management and agent context**. The review and feedback features in the [design](https://github.com/ingolfured/opencode-stargate/tree/main/design) are planned for Milestone 2. OpenCode's own `/diff` remains available.
+**Milestone 2 preview** adds fullscreen branch review, inline comments, viewed marks and a single handoff to the OpenCode agent. OpenCode’s own `/diff` remains available.
 
 ## Try it
 
@@ -21,6 +21,39 @@ Try this short walkthrough.
 3. Press `V`, move with `j` and `k`, then press `y` to copy the original lines.
 4. Press `Tab` once from the reader to focus the prompt. Paste with `Ctrl+V` or your terminal's paste shortcut. Type a question and press `Enter`. From Home this starts a session in the original directory. In a chat it continues that session. Stargate closes after acceptance. To keep the draft for later, press `Esc`.
 5. Reopen Explorer to resume browsing. Focus starts in the tree.
+
+### Review a branch
+
+Press **Alt+R** or type **/sgr** at an empty OpenCode prompt on Home or in a local session. The tree lists only changed files. Move with `j/k` to preview each patch. Green lines were added and red lines were removed. Git-detected renames appear once with both paths above the patch.
+
+**All** compares the point where your branch diverged from `origin/master` with the files on disk. It includes commits, staged and unstaged edits and new files that Git hasn’t ignored. You can still review a branch after the agent commits everything. If a staged edit was overwritten, use **Staged** to inspect that version separately.
+
+Stargate falls back to the remote’s default branch when `origin/master` is missing. If neither is known, press `B` to choose a base. Your choice is saved per worktree. OpenCode supplies the branch list, ordinary patches and last-turn changes through the same APIs as `/diff`. Stargate uses Git for the combined file list, staged changes, rename detection and missing patches.
+
+| Keys                 | Action                                                                                         |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| `Enter` / `Tab`      | Switch between the tree and the patch                                                          |
+| `n` / `p`, `]` / `[` | Jump to the next or previous file or change within a file                                      |
+| `Ctrl+P` or `/`      | Search changed files                                                                           |
+| `f`, `v`             | Toggle file and patch, or switch unified and split layout when space allows                    |
+| `d`, `B`             | Choose All, Committed, Uncommitted, Staged, Last turn or Since last review, or change the base |
+| `gs`, `r`            | Inspect upstream and base counts, or refresh and fetch                                         |
+| `?`, `Alt+E`         | Show shortcuts or switch to Explorer                                                           |
+| `Esc`, `Alt+R`       | Dismiss a menu or leave Review                                                                 |
+
+Review limits comparisons to 10,000 changed paths. Very long lines and patches over 256 KiB or 3,000 changed lines get a size notice. Press `f` for a bounded file preview where available. Binary files, symbolic links, submodules and common credential filenames such as `.env` show metadata only.
+
+### Leave feedback
+
+1. In the tree, press `c` to comment on a file. In the patch, use `j/k` or click a line, then press `c`. For a range, press `V`, move, then press `c`. Removed lines use the old numbers. Added and context lines use the new numbers. Select each side and hunk separately.
+2. Check the path and excerpt. Enter inserts a newline. **Ctrl+Enter** or **F2** saves the comment locally. `Esc` keeps unfinished text as a draft. `F1` opens help. A dot marks a file with notes.
+3. Press `m` to mark a file viewed and advance to the next unseen file. Press it again on a viewed file to unmark it. Use `s` to skip with a reason. Changed content clears the matching mark on refresh. A commit with identical contents preserves it.
+4. **R** or `:review` opens the summary at any time. Marking the last file opens it too. Enter visits a note. `e` edits it, `x` excludes a pending note as a draft, and `z` resolves or reopens a note. If a location needs rechecking, exclude the old note and add a new one on the current code.
+5. **P** previews the exact outgoing message. From the summary only, **Ctrl+Enter** or **:submit** sends pending comments in one request. Partial reviews are fine. Check the target first. Home creates a new session on explicit send. A chat uses its current idle session. The selected excerpts and comments go to the configured agent and potentially its model provider. Stargate never posts review comments to GitHub.
+
+After acceptance, **Since last review** compares the submitted version with the current files, even after several agent commits. Use `d` for **All** to see the whole feature and its own viewed marks. If delivery is uncertain, check the original chat and use `P` to match the message. In the summary, type `:accepted` to record confirmed delivery or `:unsent` only after verifying it never arrived. Neither action sends a message.
+
+Review data lives under `$XDG_STATE_HOME/opencode-stargate/reviews` (normally `~/.local/state/opencode-stargate/reviews`), separate for each worktree and branch. It includes local notes, excerpts, marks and a private Git tree for the last accepted review. Uncommitted content is limited to 16 MiB and 512 changed paths. Sensitive filenames, binary changes, links and submodules can prevent an exact snapshot. Stargate warns before offering to send without one. Filename checks cannot identify every secret. Inspect feedback before sending.
 
 ### Read Markdown or edit a file
 
@@ -101,15 +134,16 @@ In the OpenCode CLI config (on Linux, usually `~/.config/opencode/cli.json`), ad
 }
 ```
 
-Restart the TUI after changing the configuration. Use `"options": { "embeddedVim": false }` beside `package` to prefer the same-terminal external editor. The global entry command is `stargate.explore`. Running a new shell or service on a remote machine is outside this preview.
+Restart the TUI after changing the configuration. Use `"options": { "embeddedVim": false }` beside `package` to prefer the same-terminal external editor. The global commands are `stargate.explore` and `stargate.review`. Running a new shell or service on a remote machine is outside this preview.
 
 ## Preview boundaries
 
 - Tested on Linux with local OpenCode. Windows and WSL still need separate testing. The design's release checks remain open.
 - The reader caps previews at 1 MiB or 50,000 lines and stops at very long lines. It skips binary files and links. Enter won’t automatically launch known executable types or open files that failed path checks. When a grammar is missing, small recognised formats get basic token colours. Unknown or very large files can fall back to plain text. Selection and wrapping around tabs and wide characters need further testing.
 - Install `rg` for file and content search. It starts when you type and respects ignore rules. Filename search scans up to 200,000 paths and reads up to 32 KiB for a text preview. A complete listing may be reused for up to 30 seconds within the same panel. Press `r` to invalidate it if a change was missed. Content search uses literal smart case, skips files over 4 MiB, and shows up to 500 matching lines. Tree filtering searches visible rows. Regex controls remain planned.
-- Opening Explorer refreshes local Git status and reuses a successful fetch for up to 30 seconds per worktree and remote. Press `r` to bypass the cache and fetch immediately. Concurrent requests share the current fetch. This can contact the configured remote and update remote-tracking refs. It does not push or check out changes. Root changes affect browsing only. Branch comparisons, patches, comments and viewed marks remain in [Review](https://github.com/ingolfured/opencode-stargate/blob/main/design/review.md).
+- Opening Explorer or Review refreshes local Git status and reuses a successful fetch for up to 30 seconds per worktree and remote. Press `r` to bypass the cache and fetch immediately. Concurrent requests share the current fetch. This can contact configured remotes and update remote-tracking refs. It does not push or check out changes. Root changes affect browsing only.
 - Vim and the platform clipboard tools are optional. Linux uses `wl-copy` and `wl-paste` on Wayland or `xclip` on X11. If direct copy fails, the terminal may accept OSC 52. Verify the pasted result.
+- Run `npm run bench:feedback` for a short offline benchmark of line mapping, viewed marks, message preparation and a verified Git snapshot. It uses deterministic fixtures, warm-up runs and median time limits. It never contacts an agent.
 - Contributors can run `npm run verify` with the development checkout, Git, ripgrep, Python 3, Vim and OpenCode on `PATH`. See `CONTRIBUTING.md` in the source for individual test commands.
 
 [Design and screens](https://github.com/ingolfured/opencode-stargate/tree/main/design) · [Keyboard design](https://github.com/ingolfured/opencode-stargate/blob/main/design/interaction.md) · [MIT licence](LICENSE)

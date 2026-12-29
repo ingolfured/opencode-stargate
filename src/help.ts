@@ -11,6 +11,7 @@ const common: Hint[] = [
   ["Ctrl+P", "Fuzzy file search"],
   ["Ctrl+Shift+F / :grep", "Search file contents"],
   ["r", "Refresh files and fetch Git"],
+  ["Alt+R", "Switch to Review"],
   ["? / F1", "Show or hide shortcuts"],
 ]
 const keys: Record<Pane | Picker | "visual" | "markdown", Hint[]> = {

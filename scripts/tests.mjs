@@ -9,7 +9,9 @@ if (mode === "coverage") {
   args.push(
     "--experimental-test-coverage",
     "--test-coverage-include=dist/*.js",
-    ...["tui", "vim", "explorer"].map((name) => "--test-coverage-exclude=dist/" + name + ".js"),
+    ...["tui", "vim", "explorer", "review-panel", "review-notes"].map(
+      (name) => "--test-coverage-exclude=dist/" + name + ".js",
+    ),
     "--test-coverage-lines=95",
     "--test-coverage-functions=90",
     "--test-coverage-branches=85",

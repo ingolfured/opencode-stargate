@@ -24,7 +24,7 @@ export default {
           join(process.env.HOME, "outbox"),
           JSON.stringify({ ...request, active: ctx.ui.router.current().sessionID }) + "\n",
         )
-        if (++count === 1) throw Error("Simulated rejection")
+        if (++count === 1 && !request.delivery) throw Error("Simulated rejection")
         return { sessionID: request.sessionID }
       },
     }

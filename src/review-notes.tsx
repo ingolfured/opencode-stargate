@@ -1,0 +1,628 @@
+import { createMemo, createSignal, Show, Index, onCleanup } from "solid-js"
+import { randomUUID } from "node:crypto"
+import type { KeyEvent, TextareaRenderable, ScrollBoxRenderable } from "@opentui/core"
+import type { Props } from "./explorer.js"
+import { clean, label, clamp } from "./files.js"
+import { keyName, pageStep, character } from "./controls.js"
+import { compare, detail, scopes, type Change, type Comparison, type Preview, type Repo } from "./review.js"
+import { copy } from "./services.js"
+import {
+  anchor,
+  emptyBook,
+  location,
+  newNote,
+  nextPending,
+  pending,
+  progress,
+  protectedFile,
+  requestText,
+  reviewID,
+  saveNote,
+  sourceID,
+  toggleMark,
+  type Book,
+  type Note,
+  type SourceLine,
+} from "./review-feedback.js"
+import { directory, identity, loadBook, stampsFor, writeBook } from "./review-store.js"
+import { foundReceipt, sendReview, settle, validateNotes } from "./review-send.js"
+
+type Input = Props & {
+  sessionDir: string
+  height: () => number
+  state: () => Comparison | undefined
+  change: () => Change | undefined
+  preview: () => Preview | undefined
+  lines: () => SourceLine[]
+  cursor: () => number
+  visual: () => number | undefined
+  reading: () => boolean
+  full: () => boolean
+  cancel: () => void
+  pick: (path: string) => void
+  visit: (note: Note) => void
+  notice: (s: string) => void
+  reload: () => void
+}
+type Overlay = "note" | "review" | "request" | "help" | "skip"
+const msg = (error: unknown) =>
+  error instanceof Error && !error.message.startsWith("Command failed")
+    ? label(error.message)
+    : "Review unavailable · refresh and retry"
+const content = (s: string) => s.slice(Math.max(0, s.indexOf("@@ "))).trimEnd()
+
+export function reviewNotes(p: Input) {
+  const { ctx, panel } = p
+  const theme = () => ctx.theme,
+    accent = () => theme().syntax.function,
+    muted = () => theme().text.muted
+  const [book, setBook] = createSignal(emptyBook(""))
+  const [stamps, setStamps] = createSignal(new Map<string, string>())
+  const [invalid, flag] = createSignal(new Set<string>())
+  const [open, setOpen] = createSignal<Overlay>()
+  const [choice, choose] = createSignal(0)
+  const [editing, edit] = createSignal<Note>()
+  const [busy, work] = createSignal("")
+  const [error, report] = createSignal("")
+  const [command, type] = createSignal("")
+  const [warning, warn] = createSignal("")
+  const [all, setAll] = createSignal("")
+  const [token, setToken] = createSignal("")
+  const [stale, changed] = createSignal(false)
+  const session = panel.sessionID
+  const alive = new AbortController()
+  const dest = { session, directory: p.sessionDir, active: () => !alive.signal.aborted && panel.focused }
+  const signal = alive.signal
+  let input: TextareaRenderable | undefined, scroller: ScrollBoxRenderable | undefined
+  let sendAfter = 0
+  let back: Overlay | undefined,
+    fromSummary = false
+  let restoreDraft = "",
+    pendingRefresh = false
+  const rows = () => Math.max(1, Math.min(10, p.height() - 13))
+  const list = createMemo(() => book().notes)
+  const selected = () => list()[choice()]
+  const first = () => clamp(choice() - rows() + 1, 0, list().length - rows())
+  const saved = createMemo(() => pending(book()))
+  const dirty = createMemo(() => list().filter((n) => n.status === "draft").length)
+  const source = () => (p.state() ? sourceID(p.state()!) : "")
+  const marks = createMemo(() =>
+    p.state()
+      ? progress(p.state()!, book(), stamps())
+      : { viewed: new Set<string>(), skipped: new Set<string>(), todo: [] as string[] },
+  )
+  const notes = createMemo(() => {
+    const map = new Map<string, Note[]>()
+    for (const n of list())
+      if (n.source === source() && n.status !== "resolved") {
+        const entry = map.get(n.file) ?? []
+        entry.push(n)
+        map.set(n.file, entry)
+      }
+    return map
+  })
+  const outdated = (n: Note) =>
+    invalid().has(n.id) || (n.source === source() && stamps().get(n.file) !== n.stamp)
+  const text = createMemo(
+    () => book().attempt?.text || (p.state() && token() ? requestText(book(), p.state()!, token()) : ""),
+  )
+  const viewed = () => marks().viewed.size + "/" + (p.state()?.files.length ?? 0) + " viewed"
+  const counter = () =>
+    viewed() +
+    (marks().skipped.size ? " · " + marks().skipped.size + " skipped" : "") +
+    (saved().length ? " · " + saved().length + " pending" : "") +
+    (dirty() ? " · " + dirty() + (dirty() === 1 ? " draft" : " drafts") : "")
+  const target = () =>
+    book().attempt?.target ||
+    (session
+      ? label(ctx.data.session.get(session)?.title || "Current session") + " · " + session.slice(-8)
+      : "New session · " + label(p.sessionDir))
+  const frozen = () => !!(open() || busy() || p.visual() !== undefined)
+  function defer() {
+    if (!frozen()) return false
+    pendingRefresh = true
+    changed(true)
+    return true
+  }
+  function thaw() {
+    if (pendingRefresh && !frozen()) {
+      pendingRefresh = false
+      changed(false)
+      p.reload()
+    }
+  }
+  async function restore(repo: Repo) {
+    const b = await loadBook(directory(repo), reviewID(repo))
+    return b
+  }
+  async function prepare(s: Comparison, b: Book, abort: AbortSignal) {
+    const ids = await stampsFor(s, b, abort)
+    if (abort.aborted || defer()) return false
+    if (b.review === book().review && b.revision < book().revision) {
+      p.reload()
+      return false
+    }
+    setBook(b)
+    setAll("")
+    if (s.scope === "since")
+      void totals(s, abort).catch(() => {
+        if (!abort.aborted) setAll("All unavailable")
+      })
+    setStamps(ids)
+    flag(new Set<string>())
+    return true
+  }
+  function close() {
+    setOpen(undefined)
+    report("")
+    type("")
+    p.cancel()
+    thaw()
+  }
+  async function task(title: string, fn: () => Promise<void>) {
+    if (busy()) return
+    work(title)
+    report("")
+    try {
+      await fn()
+    } catch (e) {
+      if (open()) report(msg(e))
+      else p.notice(msg(e))
+    } finally {
+      work("")
+      thaw()
+    }
+  }
+  function path() {
+    const s = p.state()
+    if (!s || reviewID(s) !== book().review) throw Error("Review changed · r to refresh")
+    return directory(s)
+  }
+  async function save(fn: (b: Book) => void) {
+    if (book().attempt) throw Error("Check delivery in the original chat first")
+    setBook(await writeBook(path(), book(), fn))
+  }
+  function record(file: string, stamp: string) {
+    setStamps((old) => new Map(old).set(file, stamp))
+  }
+  async function checkVisible(s: Comparison, f: Change) {
+    const before = await identity(s, f, signal)
+    const shown = p.preview()
+    if (shown?.text && s.scope !== "turn") {
+      const now = await detail(s, { ...f, patch: undefined }, p.full(), signal)
+      if (
+        (p.full() ? now.text !== shown.text : content(now.text) !== content(shown.text)) ||
+        before !== (await identity(s, f, signal))
+      )
+        throw Error("File changed · r to refresh")
+    }
+    return before
+  }
+  function next(s: Comparison, file: string) {
+    const nextFile = nextPending(s.files, file, marks().todo)
+    if (nextFile) p.pick(nextFile)
+    else summary()
+  }
+  function mark() {
+    const s = p.state(),
+      f = p.change(),
+      preview = p.preview()
+    if (!s || !f) return p.notice("Choose a changed file")
+    if (!preview) return p.notice("Preview loading")
+    if (
+      protectedFile(f) ||
+      /unavailable|large patch|partial|missing|too long|error|failed|retry/i.test(preview.message || "")
+    )
+      return p.notice("Incomplete preview · r retry or s skip")
+    void task("Checking file…", async () => {
+      const stamp = await checkVisible(s, f)
+      record(f.file, stamp)
+      let added = false
+      await save((b) => {
+        added = toggleMark(b, sourceID(s), f.file, stamp)
+      })
+      if (added) next(s, f.file)
+    })
+  }
+  function start(note: Note, skip = false) {
+    fromSummary = open() === "review"
+    edit(note)
+    restoreDraft = note.body
+    type("")
+    report("")
+    setOpen(skip ? "skip" : "note")
+  }
+  function comment(skip = false) {
+    const s = p.state(),
+      f = p.change()
+    if (!s || !f) return p.notice("Choose a file")
+    if (book().attempt) return summary()
+    if (!skip && protectedFile(f)) return p.notice("Sensitive path · preview hidden")
+    const range = !skip && p.reading()
+    if (range && !p.lines().length) return p.notice("Tab to the tree for a file comment")
+    void task("Checking…", async () => {
+      const a = range ? anchor(p.lines(), p.visual() ?? p.cursor(), p.cursor()) : undefined
+      const stamp = skip ? await identity(s, f, signal) : await checkVisible(s, f)
+      const n = skip
+        ? { ...newNote(s, { ...f, file: "skip", previous: undefined }, stamp), file: f.file }
+        : newNote(s, f, stamp, a)
+      n.full = p.full()
+      record(f.file, stamp)
+      start(n, skip)
+    })
+  }
+  function finish(draft: boolean) {
+    const n = editing(),
+      s = p.state()
+    if (!n || !s) return
+    const body = input?.plainText ?? restoreDraft
+    const skip = open() === "skip"
+    if (draft && (skip || !body.trim() || n.body === body.trim())) {
+      if (fromSummary) setOpen("review")
+      else close()
+      return
+    }
+    void task("Saving…", async () => {
+      if (skip) {
+        if (!body.trim()) throw Error("Give a reason for skipping")
+        await save((b) => {
+          toggleMark(b, n.source, n.file, n.stamp, body.trim().slice(0, 200))
+        })
+        close()
+        next(s, n.file)
+        return
+      }
+      if (!draft) {
+        const invalid = await validateNotes(s, path(), book(), [n], ctx, dest, signal)
+        if (invalid.size) throw Error("Needs recheck · Esc keeps this draft")
+      }
+      await save((b) => saveNote(b, n, body, draft))
+      p.cancel()
+      if (fromSummary) {
+        // Some terminals send separate presses instead of a repeat flag.
+        sendAfter = performance.now() + 600
+        setOpen("review")
+      } else close()
+      p.notice(draft ? "Draft kept · R to resume" : "Comment saved · R review")
+    })
+  }
+  async function totals(s: Comparison, stop = signal) {
+    if (s.scope === "branch") return setAll("")
+    const result = await compare(s, "branch", s.base === s.defaultBase ? "" : s.base, stop)
+    const status = progress(result, book(), await stampsFor(result, book(), stop))
+    if (stop.aborted || p.state() !== s) return
+    setAll(
+      result.problem
+        ? "All unavailable"
+        : "All · " +
+            status.viewed.size +
+            "/" +
+            result.files.length +
+            " viewed · " +
+            (result.files.length - status.viewed.size) +
+            " unseen",
+    )
+  }
+  function summary() {
+    const s = p.state()
+    if (!s || open()) return
+    setToken(randomUUID())
+    choose(
+      Math.max(
+        0,
+        list().findIndex((n) => n.status === "pending" || n.status === "draft"),
+      ),
+    )
+    setOpen("review")
+    type("")
+    warn("")
+    report("")
+    void totals(s).catch(() => setAll("All unavailable"))
+    if (book().attempt && foundReceipt(ctx, book().attempt!))
+      report("Matching message found · :accepted to confirm")
+  }
+  function submit() {
+    const s = p.state()
+    if (!s || open() !== "review" || busy()) return
+    void task("Checking and sending…", async () => {
+      const target = await sendReview({
+        ctx,
+        dest,
+        repo: s,
+        dir: path(),
+        book: book(),
+        id: token(),
+        signal,
+        update: setBook,
+        recheck: flag,
+        warn,
+        allowGap: warning(),
+      })
+      if (!target || !dest.active()) return
+      if (session) panel.close()
+      else ctx.ui.router.navigate({ type: "session", sessionID: target })
+    })
+  }
+  function recover(accepted: boolean) {
+    if (!book().attempt) return
+    void task("Updating delivery…", async () => {
+      setBook(await settle(path(), book(), accepted))
+      close()
+      p.reload()
+    })
+  }
+  function alter(n: Note, action: string) {
+    void task("Updating…", async () => {
+      await save((b) => {
+        const item = b.notes.find((note) => note.id === n.id)!
+        if (action === "z")
+          item.status = item.status === "resolved" ? (item.sent ? "sent" : "draft") : "resolved"
+        if (action === "x" && item.status === "pending") item.status = "draft"
+      })
+    })
+  }
+  function help() {
+    back = open()
+    if (back === "note" || back === "skip") restoreDraft = input?.plainText ?? restoreDraft
+    setOpen("help")
+  }
+  function key(e: KeyEvent) {
+    if (busy()) return
+    const k = keyName(e)
+    const escape = k === "escape" || k === "ctrl+c"
+    if (open() === "help") {
+      if (escape || k === "f1" || k === "?") setOpen(back)
+      return
+    }
+    if (k === "f1") return help()
+    if (open() === "note" || open() === "skip") {
+      if (escape) return finish(true)
+      if (k === "ctrl+x") return close()
+      if (k === "ctrl+return" || k === "ctrl+enter" || k === "f2") {
+        if (!e.repeated) finish(false)
+      } else if (k === "return") input?.insertText("\n")
+      else if (k === "ctrl+y")
+        void copy(input?.plainText || "").then(
+          () => report("Copied"),
+          () => report("Clipboard unavailable"),
+        )
+      else input?.handleKeyPress(e)
+      return
+    }
+    if (k === "?") return help()
+    const by = k === "j" || k === "down" ? 1 : k === "k" || k === "up" ? -1 : pageStep(k, rows())
+    if (open() === "request") {
+      if (escape || k === "P") setOpen("review")
+      else if (by) scroller?.scrollBy(by)
+      return
+    }
+    if (command()) {
+      if (escape) return type("")
+      if (k === "backspace") return type((v) => v.slice(0, -1))
+      if (k === "return" && !e.repeated) {
+        const cmd = command()
+        type("")
+        if (cmd === ":submit") submit()
+        else if (cmd === ":accepted" || cmd === ":unsent") recover(cmd === ":accepted")
+        else report("Unknown review command")
+      } else if (character(e)) type((q) => (q + character(e)).slice(0, 18))
+      return
+    }
+    if (escape) return close()
+    if (by) return choose((i) => clamp(i + by, 0, list().length - 1))
+    if (e.repeated) return
+    if (k === ":") return type(":")
+    if (k === "P" && text()) return setOpen("request")
+    if (k === "ctrl+return" || k === "ctrl+enter") {
+      if (performance.now() < sendAfter) return report("Saved locally · press again to send")
+      return submit()
+    }
+    const n = selected()
+    if (!n || book().attempt) return
+    if (k === "return") {
+      close()
+      p.visit(n)
+    }
+    if (k === "e") start(n)
+    if (k === "x" || k === "z") alter(n, k)
+  }
+  function paste(value: string) {
+    if (!busy() && (open() === "note" || open() === "skip"))
+      input?.insertText(clean(value.replace(/\r\n?/g, "\n")))
+  }
+  onCleanup(() => alive.abort())
+
+  function Overlay() {
+    const fg = () => theme().text.base,
+      green = () => theme().diff.text.added,
+      accent2 = () => theme().syntax.keyword
+    return (
+      <Show when={open()}>
+        <box
+          position="absolute"
+          left="3%"
+          top={1}
+          width="94%"
+          maxHeight={Math.max(5, p.height() - 2)}
+          border
+          borderColor={accent()}
+          paddingX={1}
+          backgroundColor={theme().background.raised.base}
+          zIndex={20}
+          onMouseDown={(e) => e.stopPropagation()}
+          onMouseScroll={(e) => {
+            e.stopPropagation()
+            if (open() === "review")
+              choose((i) => clamp(i + (e.scroll?.direction === "up" ? -1 : 1), 0, list().length - 1))
+          }}
+        >
+          <Show when={open() === "help"}>
+            <text fg={accent()}>
+              <b>Review shortcuts</b>
+            </text>
+            <text fg={fg()}>
+              {
+                "Comment   Ctrl+Enter or F2 saves locally. Enter adds a line.\nEsc keeps an unfinished draft. Ctrl+Y copies. Ctrl+X discards edits.\nSummary   Enter visits a note. e edits it. x excludes it as a draft.\nz resolves or reopens. P previews exactly what will be sent.\nCtrl+Enter or :submit sends pending comments to the named agent.\nDelivery unknown? Check the chat first, then :accepted or :unsent."
+              }
+            </text>
+            <text fg={accent2()}>Esc Back</text>
+          </Show>
+          <Show when={open() === "note" || open() === "skip"}>
+            <text fg={accent()} truncate>
+              <b>{open() === "skip" ? "Skip file   " : "Comment   "}</b>
+              {editing() ? location(editing()!) : ""}
+            </text>
+            <Show when={editing()?.anchor}>
+              {(a) => (
+                <box maxHeight={Math.max(1, p.height() - 11)} overflow="hidden">
+                  <Index each={a().excerpt.slice(0, Math.max(1, p.height() - 12))}>
+                    {(line, i) => (
+                      <text truncate fg={a().side === "new" ? green() : theme().diff.text.removed}>
+                        {String(a().first + i).padStart(4) + "  " + line()}
+                      </text>
+                    )}
+                  </Index>
+                  <Show when={a().excerpt.length > p.height() - 12}>
+                    <text fg={muted()}>… more selected lines</text>
+                  </Show>
+                </box>
+              )}
+            </Show>
+            <box marginY={1} backgroundColor={theme().background.base} paddingX={1}>
+              <textarea
+                ref={(el) => {
+                  input = el
+                }}
+                initialValue={restoreDraft}
+                height={Math.max(1, Math.min(4, p.height() - 9))}
+                focused={!busy()}
+                textColor={fg()}
+                focusedTextColor={fg()}
+                placeholder={open() === "skip" ? "Reason for skipping…" : "Leave a comment for the agent…"}
+              />
+            </box>
+            <text fg={accent2()} onMouseDown={() => finish(false)}>
+              <b>Ctrl+Enter / F2 Save locally</b>
+              <span style={{ fg: muted() }}>
+                {open() === "skip" ? "   Esc Cancel" : "   Esc Keep draft   F1 Help"}
+              </span>
+            </text>
+          </Show>
+          <Show when={open() === "review"}>
+            <text fg={accent()} truncate>
+              <b>Review summary </b>
+              {label(p.state()?.branch || "") +
+                " · " +
+                scopes[p.state()!.scope] +
+                " · " +
+                label(p.state()?.base || "")}
+            </text>
+            <text fg={fg()} truncate>
+              {"Target    " + target()}
+            </text>
+            <text fg={green()} truncate>
+              {counter() + (all() ? "   " + all() : "")}
+            </text>
+            <Show when={book().attempt}>
+              <text fg={theme().diff.text.removed}>
+                Delivery unknown · Check chat first, then :accepted or :unsent
+              </text>
+            </Show>
+            <Show when={!saved().length}>
+              <text fg={muted()}>Nothing to send</text>
+            </Show>
+            <Index each={list().slice(first(), first() + rows())}>
+              {(n, i) => (
+                <box
+                  height={1}
+                  backgroundColor={
+                    choice() === first() + i ? theme().background.raised.max : theme().background.raised.base
+                  }
+                  onMouseDown={() => choose(first() + i)}
+                >
+                  <text truncate fg={choice() === first() + i ? accent() : fg()}>
+                    {(choice() === first() + i ? "▸ " : "  ") +
+                      (outdated(n()) && n().status === "pending" ? "Needs recheck" : n().status) +
+                      "  " +
+                      scopes[n().scope] +
+                      "  " +
+                      location(n()) +
+                      "   " +
+                      label(n().body)}
+                  </text>
+                </box>
+              )}
+            </Index>
+            <Show when={selected()}>
+              {(n) => (
+                <box minHeight={1} maxHeight={3} marginTop={1} overflow="hidden">
+                  <text fg={muted()} truncate>
+                    {n().anchor ? label(n().anchor!.excerpt.join("  ")) : "File comment"}
+                  </text>
+                  <text fg={fg()}>{clean(n().body)}</text>
+                </box>
+              )}
+            </Show>
+            <Show when={warning()}>
+              <text fg={theme().diff.text.removed}>
+                {warning() + " · Send again to continue without a snapshot"}
+              </text>
+            </Show>
+            <text fg={muted()} truncate>
+              Enter Visit e Edit x Exclude z Resolve P Preview ? Help Esc Back
+            </text>
+            <Show when={saved().length && !book().attempt}>
+              <text fg={accent2()} onMouseDown={() => submit()}>
+                <b>{session ? "Ctrl+Enter Send to agent" : "Ctrl+Enter Send to new session"}</b>
+                {"   or :submit"}
+              </text>
+            </Show>
+            <Show when={command()}>
+              <text fg={accent()}>{command() + "▏"}</text>
+            </Show>
+          </Show>
+          <Show when={open() === "request"}>
+            <text fg={accent()}>
+              <b>Outgoing review · {target()}</b>
+            </text>
+            <scrollbox
+              ref={(el) => {
+                scroller = el
+              }}
+              height={Math.max(1, p.height() - 8)}
+              scrollX={false}
+            >
+              <text fg={fg()} wrapMode="char">
+                {clean(text())}
+              </text>
+            </scrollbox>
+            <text fg={muted()}>j/k Scroll Esc Back</text>
+          </Show>
+          <Show when={busy() || error() || stale()}>
+            <text fg={error() ? theme().diff.text.removed : accent2()}>
+              {busy() || error() || "Workspace updated · will recheck"}
+            </text>
+          </Show>
+        </box>
+      </Show>
+    )
+  }
+  return {
+    open,
+    busy,
+    restore,
+    prepare,
+    defer,
+    thaw,
+    comment,
+    mark,
+    notes,
+    marks,
+    all,
+    counter,
+    summary,
+    key,
+    paste,
+    Overlay,
+  }
+}
