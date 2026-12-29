@@ -1,0 +1,60 @@
+name: Stargate checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stargate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Linux / Node ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["26.4.0", "26.x"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install test prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ripgrep vim libglib2.0-bin imagemagick librsvg2-bin poppler-utils
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check formatting, lint, types, module boundaries, coverage and archive
+        run: npm run check
+      - name: Audit locked dependencies
+        if: matrix.node == '26.x'
+        run: npm audit --audit-level=high
+      - name: Verify and install the OpenCode test binary
+        if: matrix.node == '26.x'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/anomalyco/opencode/releases/download/v2.6.7/opencode-linux-x64.tar.gz -o opencode.tar.gz
+          echo "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217  opencode.tar.gz" | sha256sum --check
+          mkdir -p stargate-bin
+          tar -xzf opencode.tar.gz -C stargate-bin opencode
+          echo "$RUNNER_TEMP/stargate-bin" >> "$GITHUB_PATH"
+      - name: Exercise the packaged plugin in real terminals
+        if: matrix.node == '26.x'
+        run: npm run test:e2e
+      - name: Check review performance on manual runs
+        if: github.event_name == 'workflow_dispatch' && matrix.node == '26.x'
+        run: npm run bench:feedback
+      - name: Exercise a 100,000-file directory on manual runs
+        if: github.event_name == 'workflow_dispatch' && matrix.node == '26.x'
+        run: npm run test:large

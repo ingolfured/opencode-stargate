@@ -1,4 +1,4 @@
-# Stargate · 15 agreed decisions
+# Stargate · Agreed decisions
 
 [Design and screens](README.md) · [Interaction](interaction.md) · [Review](review.md) · [Verification](engineering.md#release-checks)
 
@@ -33,6 +33,15 @@ This is the record of product decisions before implementation. The check IDs ref
 | Q13 | **Partial feedback is allowed.** Submit saved comments at any point. Keep the remaining count and paths visible. Never mark unseen files viewed. | R12 |
 | Q14 | **Since last review** opens after accepted feedback. Keep native `/diff` source choices and familiar controls, including `d` for the source picker. Show the full feature on first review. | R01, R03–R05, R12–R13 |
 | Q15 | **Automatic local review restoration** by repository, worktree and branch. Carry comments, viewed marks and checkpoints across conversations. Never automatically send them. | R07, R14 |
+
+## Milestone 3 · GitHub access
+
+| ID | Decision | Where to check |
+| --- | --- | --- |
+| Q16 | **Two ways to reach a pull request.** Keep `Alt+R` and `/sgr` local by default. Offer GitHub through the Review source picker and a separate, optional `Alt+G` or `/sgg` dashboard. The dashboard can be removed without losing PR access in Review. | [GitHub access](interaction.md#github-access) |
+| Q17 | **Current branch only on entry.** Open the branch’s PR directly. Show CI status, available thread counts, approvals and merge conflicts in one view. Leave logs out. Omit repository and personal dashboard tabs. | [GitHub access](interaction.md#github-access) |
+| Q18 | **Read-only first.** Browse PRs, patches and comments. Keep notes and viewed marks private. Send only on an explicit request to the OpenCode agent. Public replies, submitting human reviews, approvals and requesting changes belong to a later milestone. | [GitHub access](interaction.md#github-access) |
+| Q19 | **Verify PR feedback before pushing.** Capture local files for a matching PR, await the final OpenCode result, then open the net diff in `Alt+R`. Bind local verification to the worktree, branch, remote and PR. Preserve the independent local review. | [Verify PR fixes](review.md#verify-pr-fixes) |
 
 ## What still needs evidence
 
