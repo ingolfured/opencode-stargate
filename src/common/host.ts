@@ -72,7 +72,7 @@ export async function openInDefaultApp(file: string, root: string, signal?: Abor
   })
 }
 
-function clipboard(write: boolean) {
+function clipboard(write: boolean, mime?: string) {
   switch (process.platform) {
     case "darwin":
       return [write ? "pbcopy" : "pbpaste"]
@@ -81,13 +81,13 @@ function clipboard(write: boolean) {
     default:
       return process.env.WAYLAND_DISPLAY
         ? write
-          ? ["wl-copy"]
-          : ["wl-paste", "--no-newline"]
-        : ["xclip", "-selection", "clipboard", write ? "-in" : "-out"]
+          ? ["wl-copy", ...(mime ? ["--type", mime] : [])]
+          : ["wl-paste", "--no-newline", ...(mime ? ["--type", mime] : [])]
+        : ["xclip", "-selection", "clipboard", write ? "-in" : "-out", ...(mime ? ["-target", mime] : [])]
   }
 }
-export async function copy(text: string) {
-  const [cmd, ...args] = clipboard(true)
+export async function copy(text: string, mime?: string) {
+  const [cmd, ...args] = clipboard(true, mime)
   await new Promise<void>((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ["pipe", "ignore", "ignore"], timeout: 3000 })
     child.on("error", reject)
@@ -96,8 +96,8 @@ export async function copy(text: string) {
     child.stdin.end(text)
   })
 }
-export async function paste() {
-  const [cmd, ...args] = clipboard(false)
+export async function paste(mime?: string) {
+  const [cmd, ...args] = clipboard(false, mime)
   return (await run(cmd, args, { timeout: 3000, maxBuffer: 1024 * 1024 })).stdout
 }
 

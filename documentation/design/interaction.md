@@ -49,6 +49,12 @@ The following defaults implement the [agreed decisions](decisions.md). All entri
 | `h` / `l` | Collapse or go to parent, expand or enter the first child |
 | `gg` / `G` | First or last visible row |
 | `Enter` | Toggle a folder, edit text in Vim or keep tree focus for external viewers |
+| `b` / `B` | Visit a bookmark or common location / toggle the selected folder or root |
+| `H` / `L` | Go back or forward through up to 50 root changes, restoring selection and expanded folders |
+| `M` | Inspect marks from all roots. Space removes a path. Deletion is blocked when marks lie outside the current root |
+| `cw` on multiple marks | Edit names with ↑↓, Ctrl+U and Backspace. Enter previews the plan. Enter again applies it. Swaps and existing names are refused |
+| `Y` / `P` | Export local file URLs / preview up to 500 files from the clipboard. Enter stages a copy and `pp` pastes it |
+| `z` | Browse ZIP or tar in memory with Python 3. Enter opens a folder or previews 64 KiB. Esc goes up and Ctrl+C exits. Large and encrypted archives can be unavailable |
 | `C` / `Backspace` | Root at a selected directory, or move the browsing root up one level |
 | `U` / `:root` | Move up with the previous root expanded, or restore the session directory |
 | `r` | Refresh tree, visible file, Git status, diffs, upstream and base. Fetch asynchronously |

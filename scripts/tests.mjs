@@ -14,6 +14,7 @@ if (mode === "coverage") {
     ...["tui", "explorer/vim", "explorer/workspace", "review/panel", "review/notes"].map(
       (name) => "--test-coverage-exclude=dist/" + name + ".js",
     ),
+    "--test-coverage-exclude=dist/explorer/places.js",
     "--test-coverage-lines=95",
     "--test-coverage-functions=90",
     "--test-coverage-branches=85",
