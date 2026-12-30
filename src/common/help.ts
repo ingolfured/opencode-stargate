@@ -56,6 +56,7 @@ const keys: Record<Pane | Picker | "visual" | "markdown", Hint[]> = {
   reader: [
     ["V / v", "Select lines / characters"],
     ["yy", "Copy the current line"],
+    ["gd / gr", "Peek definition / references"],
     pdf,
     ["o / Ctrl+O", "Open with the default app"],
     ["Ctrl+F / /", "Find in this file"],

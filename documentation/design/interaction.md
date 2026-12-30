@@ -2,6 +2,14 @@
 
 [Design home](README.md) · [Review rules](review.md) · [Decisions](decisions.md)
 
+## Follow a symbol
+
+In the Explorer reader (Tab on a source file) or on a Review patch line, use `gd` for a definition or `gr` for references. The reader uses the word under the cursor. Review starts on the first likely identifier. Use ← / → to pick another name on that line, `d` / `r` to switch the lookup, and `j` / `k` to select a result. Enter expands the source for scrolling. Esc closes everything and returns to your original position.
+
+Text results use ripgrep and heuristic labels for definitions, calls and tests. For a language server in trusted local projects, set `STARGATE_LSP_TYPESCRIPT` (or the corresponding upper-case language ID) to an absolute server executable before starting OpenCode. Stargate starts it on demand over stdio, passes `--stdio` to `typescript-language-server`, and falls back to text when unavailable. Other servers that need arguments can use a wrapper. Configured servers run as your user and may read project configuration.
+
+Historical and GitHub lookups use Git text search at the matching local revision. Where unavailable, **Patch only** searches the loaded patch side. No automatic checkout or fetch. These searches are capped at 500 matches.
+
 ## Focus and exit
 
 The current preview has two workspace views, three regular focus targets and temporary overlays. “Normal” means navigating a tree or reading a file or patch, with no text entry, selection or overlay active. The footer always names the active target.

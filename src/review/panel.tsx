@@ -1,3 +1,5 @@
+import { symbolPeek } from "../common/peek.js"
+import { target as symbolTarget } from "./symbols.js"
 import { github, openPulls, pullChoices, pullNumber } from "../github/pulls.js"
 import { fitHints } from "../common/help.js"
 import { finishRun, type Wait } from "./turn.js"
@@ -67,6 +69,7 @@ const help = [
   "s               Skip a file with a reason",
   "Ctrl+Enter      Save comment or send from summary",
   "F2 / :submit    Save locally / send from summary",
+  "gd / gr         Peek definition / references · arrows pick symbol",
   "n p / Alt+↓ ↑   Next or previous changed file",
   "[ ]             Previous or next hunk",
   "f               Toggle patch and full file",
@@ -199,6 +202,7 @@ export function Review({
   const [refs, setRefs] = createSignal<string[]>([])
   const [refStatus, setRefStatus] = createSignal("")
   const [height, resize] = createSignal(ctx.renderer.height)
+  const peek = symbolPeek(ctx, height)
   const [sequence, seq] = createSignal("")
   const [hint, say] = createSignal("")
   const narrow = () => panel.width < 68
@@ -333,7 +337,7 @@ export function Review({
     const index = feedback.originalRow()
     if (index >= 0) moveLine(index)
   }
-  const locked = () => !!(feedback.open() || feedback.busy())
+  const locked = () => !!(peek.active() || feedback.open() || feedback.busy())
   const blocks = new Map<number, DiffRenderable | LineNumberRenderable>()
   function sides(hunk: number) {
     const block = blocks.get(hunk)
@@ -1076,7 +1080,9 @@ export function Review({
     e.preventDefault()
     e.stopPropagation()
     const key = keyName(e)
+    if (peek.active() && !waiting()) return void peek.key(key)
     if (waiting()) {
+      peek.close()
       if (e.repeated) return
       if (key === "escape") return panel.close()
       if (e.meta || e.option) return toggleMode(e.name)
@@ -1130,6 +1136,19 @@ export function Review({
       clearTimeout(keyTimer)
       keyTimer = setTimeout(() => seq(""), 1000)
       return
+    }
+    if (prefix === "g" && (key === "d" || key === "r") && visual() === undefined) {
+      const s = state(),
+        f = change(),
+        l = line()
+      if (!s || !f || !l) return notice("Choose a source line")
+      const shown = preview()
+      // A filtered comparison can have a different old side from the branch.
+      const source =
+        l.side === "old" && shown && "delta" in shown && shown.delta
+          ? { ...s, from: "", files: [{ ...f, patch: shown.text }] }
+          : s
+      return peek.open(symbolTarget(source, f.file, l), key === "d")
     }
     if (key === "s" && prefix) return dialog("summary")
     if (key === "escape") return panel.close()
@@ -1637,6 +1656,7 @@ export function Review({
         </text>
       </box>
       <feedback.Overlay />
+      <peek.Overlay />
       <Show when={menu() && menuHelp()}>
         <box
           position="absolute"

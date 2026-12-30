@@ -1,3 +1,5 @@
+import { sensitive } from "../common/files.js"
+export { sensitive }
 import { createHash } from "node:crypto"
 import { constants } from "node:fs"
 import { open, realpath, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -392,11 +394,6 @@ export async function lastTurn(
   }
 }
 
-export function sensitive(name: string) {
-  return /(^|\/)(\.env($|\.)|\.npmrc$|\.netrc$|id_(rsa|ed25519)|credentials\.json$)|\.(key|pem|p12|pfx)$/i.test(
-    name,
-  )
-}
 function special(row: Change) {
   if (sensitive(row.file) || (row.previous && sensitive(row.previous)))
     return "Sensitive path · preview hidden"

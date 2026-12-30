@@ -78,6 +78,8 @@ GitHub access is read-only. Stargate uses `GH_TOKEN`, `GITHUB_TOKEN` or the GitH
 
 The [feedback guide](documentation/feedback.md) covers drafts, local storage, snapshot limits and recovery after an uncertain send. Review notes stay off GitHub.
 
+**Follow code** with `gd` for a definition or `gr` for references in the reader or a patch. Use ← → to switch symbols, Enter to expand and Esc to return. See the [navigation guide](documentation/design/interaction.md#follow-a-symbol) for optional language servers.
+
 ### Read Markdown or edit a file
 
 Highlight a Markdown file to see headings, lists, tables and code in the preview. Press `Tab` to browse with `j/k`, `Ctrl+D/U`, `gg` and `G`. Press `m` in the tree or reader to switch between the rendered document and source in the same pane. Search in the reader jumps to the matching source line. In source view you can select and copy the original Markdown.

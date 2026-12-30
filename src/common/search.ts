@@ -204,6 +204,7 @@ export function search(
   hidden: boolean,
   send: (result: Results) => void,
   cache?: PathCache,
+  symbol = false,
 ) {
   if (!query) {
     send({ items: [], status: "Type to search" })
@@ -217,7 +218,7 @@ export function search(
   if (!content) return filenames(root, query, hidden, flags, send, cache)
   const args = [
     ...flags,
-    "--smart-case",
+    ...(symbol ? ["--case-sensitive", "--word-regexp"] : ["--smart-case"]),
     "--fixed-strings",
     "--json",
     "--max-filesize",
@@ -276,7 +277,9 @@ export function search(
           0,
           data.line_number - 1,
           col,
-          label(data.lines.text.slice(Math.max(0, col - 32), col + 100)).trim(),
+          symbol
+            ? data.lines.text.slice(0, 16000)
+            : label(data.lines.text.slice(Math.max(0, col - 32), col + 100)).trim(),
         )
       } catch {
         limited = true
