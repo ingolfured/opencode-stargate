@@ -11,7 +11,6 @@ import {
   type Discussion,
   type Change,
   type Comparison,
-  type Preview,
   type Repo,
 } from "../git/comparison.js"
 import {
@@ -37,12 +36,14 @@ import {
   saveNote,
   sourceID,
   markSource,
+  markID,
   sourceLines,
   toggleMark,
   type Book,
   type Note,
   type SourceLine,
 } from "./feedback.js"
+import { baseline, type ViewedPreview } from "./unseen.js"
 import { directory, identity, loadBook, stampsFor, writeBook } from "./store.js"
 import { foundReceipt, sendReview, settle, validateNotes } from "./send.js"
 
@@ -51,7 +52,7 @@ type Input = Props & {
   height: () => number
   state: () => Comparison | undefined
   change: () => Change | undefined
-  preview: () => Preview | undefined
+  preview: () => ViewedPreview | undefined
   lines: () => SourceLine[]
   cursor: () => number
   visual: () => number | undefined
@@ -248,6 +249,10 @@ export function reviewNotes(p: Input) {
   async function checkVisible(s: Comparison, f: Change) {
     const before = await identity(s, f, signal)
     const shown = p.preview()
+    if (shown?.delta) {
+      if (before !== shown.stamp) throw Error("File changed · r to refresh")
+      return before
+    }
     if (shown?.text && s.scope !== "turn" && !s.pull) {
       const now = await detail(s, { ...f, patch: undefined }, p.full(), signal)
       if (
@@ -277,9 +282,15 @@ export function reviewNotes(p: Input) {
     void task("Checking file…", async () => {
       const stamp = await checkVisible(s, f)
       record(f.file, stamp)
+      const ref = await baseline(s, f, stamp, signal)
       let added = false
       await save((b) => {
         added = toggleMark(b, markSource(s), f.file, stamp)
+        if (added && ref) {
+          const size = Object.values(b.marks).reduce((n, m) => n + (m.baseline?.local?.length ?? 0), 0)
+          if (size + (ref.local?.length ?? 0) <= 1024 * 1024)
+            b.marks[markID(markSource(s), f.file)].baseline = ref
+        }
       })
       if (added) next(s, f.file)
     })
@@ -963,6 +974,7 @@ export function reviewNotes(p: Input) {
     mark,
     notes,
     marks,
+    prior: (s: Comparison, file: string) => book().marks[markID(markSource(s), file)]?.baseline,
     all,
     counter,
     summary,

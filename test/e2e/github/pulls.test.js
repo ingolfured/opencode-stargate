@@ -288,3 +288,37 @@ test("an unrelated PR push keeps verified marks but invalidates pending comments
   await publish()
   await ui.press("r", (s) => s.includes("File changed outside") && s.includes("0/2 viewed"))
 })
+
+test("unseen review follows each viewed file across a GitHub push and can restore the PR patch", async (t) => {
+  const box = await fixture(t, { receiver: true, startHome: true })
+  const data = await setupPR(box)
+  const ui = await terminal(t, box, 106, 26)
+  await ui.press(altG, /timeout = 750/)
+  await ui.press("m", /1\/2 viewed/)
+  await ui.press("u", /UNSEEN/)
+  assert.doesNotMatch(ui.screen(), /config.ts/)
+  const old = data.pulls[0].head.sha
+  const head = "d".repeat(40)
+  data.pulls[0].head.sha = head
+  const f = data["pulls/42/files"][0]
+  f.patch = f.patch.replace("750", "900")
+  f.sha = "e".repeat(40)
+  data["compare/" + old + "..." + head] = {
+    status: "ahead",
+    merge_base_commit: { sha: old },
+    files: [
+      {
+        ...f,
+        additions: 1,
+        deletions: 1,
+        patch: "@@ -2 +2 @@\n-export const timeout = 750\n+export const timeout = 900",
+      },
+    ],
+  }
+  await writeFile(join(box.home, "github.json"), JSON.stringify(data))
+  await ui.press("r", /config.ts/)
+  await ui.press("gg", (s) => s.includes("SINCE VIEWED") && s.includes("timeout = 900"))
+  assert.match(ui.screen(), /timeout = 750/)
+  await ui.press("u", /retries = 1/)
+  assert.doesNotMatch(ui.screen(), /timeout = 750/)
+})

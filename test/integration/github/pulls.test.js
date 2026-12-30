@@ -411,3 +411,34 @@ test("a PR head branch or repository change invalidates the handoff even at the 
   head.repo = null
   await assert.rejects(verifyPull(pull, signal), /PR changed/)
 })
+
+test("a verified comparison is reused across files but never across revisions", async (t) => {
+  const { repo, data, calls } = await setup(t)
+  const { comparisons } = await import("../../../dist/review/unseen.js")
+  const s = await github(repo, 42, signal)
+  const f = s.files[0]
+  f.newID = "e".repeat(40)
+  const old = { head: "c".repeat(40), base: s.pull.base }
+  const key = "compare/" + old.head + "..." + s.pull.head
+  data[key] = {
+    status: "ahead",
+    merge_base_commit: { sha: old.head },
+    files: [
+      {
+        ...data["pulls/42/files"][0],
+        sha: f.newID,
+        patch: "@@ -2 +2 @@\n-old\n+new",
+        additions: 1,
+        deletions: 1,
+      },
+    ],
+  }
+  const load = comparisons()
+  assert.equal((await load(s, f, old, signal)).delta, true)
+  assert.equal((await load(s, { ...f, newID: "0".repeat(40) }, old, signal)).delta, undefined)
+  assert.equal(calls.filter((p) => p.startsWith("compare/")).length, 1)
+  data[key].status = "diverged"
+  assert.equal((await comparisons()(s, f, old, signal)).delta, undefined)
+  assert.equal((await load(s, f, { ...old, head: "bad" }, signal)).delta, undefined)
+  assert.equal((await load(s, f, { ...old, head: "a".repeat(40) }, signal)).delta, undefined)
+})
