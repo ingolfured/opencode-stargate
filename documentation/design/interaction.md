@@ -10,6 +10,8 @@ Text results use ripgrep and heuristic labels for definitions, calls and tests. 
 
 Historical and GitHub lookups use Git text search at the matching local revision. Where unavailable, **Patch only** searches the loaded patch side. No automatic checkout or fetch. These searches are capped at 500 matches.
 
+In the combined preview, Ctrl+click follows an identifier. Use `f` or `R` to follow a result and F7 / F8 to move back or forward. Right-click or use F4 for Explorer actions. Review uses F4 for the whole review and F6 for the focused item. See the [development walkthrough](../workflows.md) for scope, PR authoring and recovery.
+
 ## Focus and exit
 
 The current preview has two workspace views, three regular focus targets and temporary overlays. “Normal” means navigating a tree or reading a file or patch, with no text entry, selection or overlay active. The footer always names the active target.

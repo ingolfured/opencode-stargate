@@ -4,6 +4,8 @@ Explore files, review a branch and ask your agent to fix selected lines, all in 
 
 **[0.0.1 on npm](https://www.npmjs.com/package/opencode-stargate/v/0.0.1) · Early preview · Linux · tested on OpenCode 2.6.7 and 2.7.0**
 
+**Working from this checkout?** The [development walkthrough](documentation/workflows.md) covers right-click menus, following code, investigating checks and preparing a pull request. These additions are local preview features beyond npm 0.0.1.
+
 ## Installation
 
 Run this once in your terminal to install Stargate across your OpenCode projects.

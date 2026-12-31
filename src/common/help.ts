@@ -27,6 +27,7 @@ const common: Hint[] = [
 ]
 const keys: Record<Pane | Picker | "visual" | "markdown", Hint[]> = {
   tree: [
+    ["F4 / right-click", "Actions on this item or selected group"],
     ["Enter", "Edit text in Vim, open media or toggle folder"],
     ["Space", "Mark or unmark and step down"],
     pdf,
@@ -59,6 +60,8 @@ const keys: Record<Pane | Picker | "visual" | "markdown", Hint[]> = {
     ["[ / ]", "Narrow / widen the tree"],
   ],
   reader: [
+    ["Ctrl+click / gd", "Follow a name · f Follow · R Refs · F7/F8 History"],
+    ["F4 / K", "Actions / type and docs · :outline Symbols"],
     ["V / v", "Select lines / characters"],
     ["yy", "Copy the current line"],
     ["gd / gr", "Peek definition / references"],
@@ -95,6 +98,7 @@ const keys: Record<Pane | Picker | "visual" | "markdown", Hint[]> = {
     ["gg / G", "Extend to start / end"],
   ],
   prompt: [
+    ["Ctrl+P", "Preview private message or remove paths"],
     ["Enter", "Send and open the conversation"],
     ["Esc / Ctrl+C", "Keep draft and go back"],
     ["Ctrl+U", "Remove marked paths if present"],

@@ -12,7 +12,8 @@ export type Props = {
   ctx: Context
   panel: Pick<PanelInput, "width" | "focused" | "close"> & { readonly sessionID?: string }
   github?: boolean
-  switchView: (to?: "github" | "review") => void
+  linkedPR?: string
+  switchView: (to?: "github" | "review", link?: string) => void
 }
 export function locationFor(ctx: Context, sessionID?: string) {
   // Wait for OpenCode to resolve Home. Its launch default can differ after /cd.

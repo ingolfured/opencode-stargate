@@ -1,3 +1,4 @@
+import { closeServers } from "./common/lsp.js"
 import { Plugin } from "@opencode/plugin/tui"
 import { createSignal, Show, createMemo, onCleanup, createEffect, untrack } from "solid-js"
 import { realpath } from "node:fs/promises"
@@ -6,7 +7,7 @@ import { type Props, locationFor, isToggleKey, local } from "./common/host.js"
 import { Workspace } from "./explorer/workspace.js"
 import { Review } from "./review/panel.js"
 
-function LocalPanel({ ctx, panel, switchView, review, github }: Props & { review: boolean }) {
+function LocalPanel({ ctx, panel, switchView, review, github, linkedPR }: Props & { review: boolean }) {
   const [base, ready] = createSignal("")
   const [status, report] = createSignal("Checking local directory…")
   let disposed = false
@@ -51,6 +52,7 @@ function LocalPanel({ ctx, panel, switchView, review, github }: Props & { review
         review ? (
           <Review
             github={github}
+            linkedPR={linkedPR}
             ctx={ctx}
             panel={panel}
             switchView={switchView}
@@ -94,11 +96,22 @@ export default Plugin.define({
       }
       router.navigate(home)
     }
+    let pending: string | undefined
+    const takeLink = () => {
+      const value = pending
+      pending = undefined
+      return value
+    }
     const remove = [explorer, review, github].flatMap((name) => {
       const isReview = name !== explorer
       const isGitHub = name === github
-      const switchView = (to?: "github" | "review") =>
-        open(to === "github" ? github : to === "review" ? review : isReview ? explorer : review)
+      const switchView = (to?: "github" | "review", link?: string) => {
+        pending = link
+        if (
+          open(to === "github" ? github : to === "review" ? review : isReview ? explorer : review) === false
+        )
+          pending = undefined
+      }
       const removePage = router.register({
         name,
         render: () => {
@@ -126,6 +139,7 @@ export default Plugin.define({
                 ctx={ctx}
                 panel={page}
                 github={isGitHub}
+                linkedPR={isGitHub ? takeLink() : undefined}
                 review={isReview}
                 switchView={switchView}
               />
@@ -137,7 +151,14 @@ export default Plugin.define({
         append: "session.panel",
         render: (panel) => (
           <Show when={panel.name === name}>
-            <LocalPanel ctx={ctx} panel={panel} github={isGitHub} review={isReview} switchView={switchView} />
+            <LocalPanel
+              linkedPR={isGitHub ? takeLink() : undefined}
+              ctx={ctx}
+              panel={panel}
+              github={isGitHub}
+              review={isReview}
+              switchView={switchView}
+            />
           </Show>
         ),
       })
@@ -163,6 +184,7 @@ export default Plugin.define({
               const input = ctx.renderer.currentFocusedRenderable
               if (event && ctx.keymap.mode.current() !== "base") return false
               if (event && input && "plainText" in input && input.plainText) return false
+              pending = undefined
               return open(name)
             },
           },
@@ -171,6 +193,7 @@ export default Plugin.define({
       return [removePage, removePanel]
     })
     return () => {
+      closeServers()
       for (const dispose of remove) dispose()
     }
   },

@@ -26,6 +26,7 @@ export function pullPages(p: {
   reading: () => boolean
   focus: (value: boolean) => void
   blocked: () => boolean
+  context: (q: Discussion | undefined, sha: string | undefined, at?: MouseEvent) => void
   quote: (entry: Discussion) => void
   actions: (q: Discussion) => void
   quick: (q: Discussion) => void
@@ -446,8 +447,15 @@ export function pullPages(p: {
             flexShrink={0}
             fg={i + start() === position() ? accent() : theme().text.base}
             bg={i + start() === position() ? active() : theme().background.base}
-            onMouseDown={() => {
+            onMouseDown={(e) => {
               if (!p.blocked()) {
+                if (e.button === 2)
+                  return p.context(
+                    discussion() ? comments()[start() + i] : undefined,
+                    history() ? commits()?.[start() + i]?.sha : undefined,
+                    e,
+                  )
+                if (e.button !== 0) return
                 choose(start() + i)
                 p.focus(true)
               }
@@ -502,5 +510,16 @@ export function pullPages(p: {
       <Description />
     </Show>
   )
-  return { Pane, hints, heading, key, comments, commits, location, selecting: () => anchor() !== undefined }
+  return {
+    Pane,
+    hints,
+    heading,
+    key,
+    comments,
+    commits,
+    location,
+    item,
+    selectedCommit,
+    selecting: () => anchor() !== undefined,
+  }
 }

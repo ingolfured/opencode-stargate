@@ -171,7 +171,7 @@ export function reviewNotes(p: Input) {
   const viewed = () => marks().viewed.size + "/" + (p.state()?.files.length ?? 0) + " viewed"
   const counter = () =>
     viewed() +
-    (sent().length ? " · " + resolved() + "/" + sent().length + " resolved" : "") +
+    (sent().length ? " · " + resolved() + "/" + sent().length + " resolved locally" : "") +
     (addressed() ? " · " + addressed() + " to verify" : "") +
     (marks().skipped.size ? " · " + marks().skipped.size + " skipped" : "") +
     (saved().length ? " · " + saved().length + " pending" : "") +
@@ -330,7 +330,7 @@ export function reviewNotes(p: Input) {
       start(n, skip)
     })
   }
-  function quote(q: Discussion, followup?: string, quick = false) {
+  function quote(q: Discussion, followup?: string, quick = false, replace?: Note) {
     const s = p.state()
     if (!s?.pull) return
     if (book().attempt) return summary()
@@ -351,6 +351,24 @@ export function reviewNotes(p: Input) {
       const lines = file && q.line ? sourceLines((await detail(s, file, false, signal)).text) : []
       const i = lines.findIndex((l) => l.line === q.line && l.side === q.side)
       const n = newNote(s, f, digest(q.body), i < 0 ? undefined : anchor(lines, i))
+      if (replace) {
+        await save((b) => {
+          const old = b.notes.find((item) => item.id === replace.id)
+          if (!old || old.sent || old.quote?.id !== q.id || old.updated !== replace.updated || b.attempt)
+            throw Error("Note changed")
+          Object.assign(old, {
+            ...n,
+            id: old.id,
+            body: old.body,
+            quick: old.quick,
+            quote: q,
+            status: "pending",
+            updated: Date.now(),
+          })
+        })
+        p.notice("Updated quote · R to review")
+        return
+      }
       if (quick) {
         await save((b) => {
           const prior = b.notes.find(
@@ -660,14 +678,22 @@ export function reviewNotes(p: Input) {
       )
       .join("\n\n")
   }
+  const [folded, collapse] = createSignal(false)
   function Thread() {
     return (
       <Show when={thread()}>
         {(n) => (
           <box backgroundColor={theme().background.raised.base} paddingX={1} flexShrink={0}>
-            <text fg={tone(n())} truncate>
+            <text
+              fg={tone(n())}
+              truncate
+              onMouseDown={(e) => {
+                if (e.button === 0) collapse((v) => !v)
+              }}
+            >
               <b>
-                {ref(n()) +
+                {(folded() ? "▶ " : "▼ ") +
+                  ref(n()) +
                   "  " +
                   (n().status === "addressed" ? "Addressed · verify" : n().reply ? "Open" : "Sent · verify") +
                   (n().analysis ? " · Analysis only" : "")}
@@ -678,39 +704,41 @@ export function reviewNotes(p: Input) {
                   : ""}
               </span>
             </text>
-            <Show when={origin(n()) !== n()}>
-              <text fg={muted()} truncate>
-                {ref(origin(n())) + "  " + label(origin(n()).body)}
-              </text>
-            </Show>
-            <Show when={p.state()?.fixes && origin(n()).quote}>
-              {(q) => (
-                <text fg={accent()} truncate>
-                  {"@" + q().author + "  " + label(q().body)}
-                </text>
-              )}
-            </Show>
-            <text fg={theme().text.base} truncate>
-              {"You    " + label(n().body)}
-            </text>
-            <Show when={p.height() >= 17 && n().anchor}>
-              {(a) => (
+            <Show when={!folded()}>
+              <Show when={origin(n()) !== n()}>
                 <text fg={muted()} truncate>
-                  {(n().scope === "github" ? "PR     " : "Was    ") +
-                    a().side +
-                    " " +
-                    a().first +
-                    "  " +
-                    label(a().excerpt.join("  "))}
+                  {ref(origin(n())) + "  " + label(origin(n()).body)}
                 </text>
-              )}
-            </Show>
-            <Show when={n().reply}>
-              {(reply) => (
-                <text fg={tone(n())} truncate>
-                  {"Agent  " + label(reply().text)}
-                </text>
-              )}
+              </Show>
+              <Show when={p.state()?.fixes && origin(n()).quote}>
+                {(q) => (
+                  <text fg={accent()} truncate>
+                    {"@" + q().author + "  " + label(q().body)}
+                  </text>
+                )}
+              </Show>
+              <text fg={theme().text.base} truncate>
+                {"You    " + label(n().body)}
+              </text>
+              <Show when={p.height() >= 17 && n().anchor}>
+                {(a) => (
+                  <text fg={muted()} truncate>
+                    {(n().scope === "github" ? "PR     " : "Was    ") +
+                      a().side +
+                      " " +
+                      a().first +
+                      "  " +
+                      label(a().excerpt.join("  "))}
+                  </text>
+                )}
+              </Show>
+              <Show when={n().reply}>
+                {(reply) => (
+                  <text fg={tone(n())} truncate>
+                    {"Agent  " + label(reply().text)}
+                  </text>
+                )}
+              </Show>
             </Show>
           </box>
         )}
@@ -993,6 +1021,26 @@ export function reviewNotes(p: Input) {
   }
   return {
     open: () => open() || actions.mode() || publishing.mode(),
+    book,
+    toggleThread: () => collapse((v) => !v),
+    updateQuote: (q: Discussion, n: Note) => quote(q, undefined, false, n),
+    replaceCommit: (q: Discussion, d: import("./feedback.js").ReplyDraft, sha: string) =>
+      void task("Updating draft…", async () => {
+        await save((b) => {
+          const old = b.replies?.find((item) => item.id === q.id)
+          if (
+            !old ||
+            old.body !== d.body ||
+            old.source !== d.source ||
+            b.delivery ||
+            old.commits?.join() !== d.commits?.join()
+          )
+            throw Error("Draft changed")
+          old.commits = [sha]
+          old.edited = true
+        })
+        actions.open(q)
+      }),
     actions,
     publishing,
     busy,

@@ -20,6 +20,7 @@ if (mode === "coverage") {
       "review/picker",
       "review/pages",
       "common/markdown",
+      "common/actions",
       "review/notes",
       "review/publish",
       "review/conversations",

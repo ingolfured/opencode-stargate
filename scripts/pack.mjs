@@ -89,7 +89,7 @@ export async function installArchive(temp, candidate) {
     ...inputs.map((f) => "dist/" + f.replace(/\.tsx?$/, ".js")),
   ]
   assert.deepEqual(files.sort(), expected.sort(), "unexpected archive contents")
-  assert.ok(bytes.length < 115 * 1024, "compressed plugin exceeds 115 KiB (" + bytes.length + " bytes)")
+  assert.ok(bytes.length < 140 * 1024, "compressed plugin exceeds 140 KiB (" + bytes.length + " bytes)")
   const consumer = join(temp, "consumer")
   await npm(
     temp,

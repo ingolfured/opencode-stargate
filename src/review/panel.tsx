@@ -1,6 +1,14 @@
+import { actions as contextActions, type Choice } from "../common/actions.js"
+import { sourceColumn, identifierAt, wrapOffset } from "../common/navigation.js"
+import { lineHistory } from "../git/inspect.js"
+import { linkFile, mergeBase, prLink } from "../github/investigate.js"
+import { commitFiles } from "../github/pulls.js"
+import { copy } from "../common/host.js"
+import { pullSource } from "./feedback.js"
+import { workflows } from "./workflows.js"
 import { symbolPeek } from "../common/peek.js"
 import { target as symbolTarget } from "./symbols.js"
-import { github, PullChoiceRequired, pullNumber } from "../github/pulls.js"
+import { github, PullChoiceRequired, pullNumber, remote } from "../github/pulls.js"
 import { pullPicker } from "./picker.js"
 import { fitHints } from "../common/help.js"
 import { comparisons, type ViewedPreview } from "./unseen.js"
@@ -71,6 +79,7 @@ type Menu = "pull" | "discussion" | "source" | "more" | "base" | "help" | "files
 type Source = Scope | "fixes" | "more" | "base" | "commit"
 type Place = { head: string; path: string; offset: number; raw?: boolean }
 const help = [
+  "F4 / F6         Review actions / actions on selected item",
   "Enter / Tab     Focus the patch or return to files",
   "j k / ↑ ↓       Move through files or lines",
   "c               Reply to visible thread, otherwise comment",
@@ -126,6 +135,7 @@ export function Review({
   panel,
   switchView,
   github: startGithub,
+  linkedPR,
   base,
   sessionDir,
 }: Props & { base: string; sessionDir: string }) {
@@ -234,6 +244,7 @@ export function Review({
   const [refStatus, setRefStatus] = createSignal("")
   const [height, resize] = createSignal(ctx.renderer.height)
   const peek = symbolPeek(ctx, height)
+  const ui = contextActions(ctx, () => panel.width, height, notice)
   const [sequence, seq] = createSignal("")
   const [hint, say] = createSignal("")
   const narrow = () => panel.width < 68
@@ -392,7 +403,7 @@ export function Review({
     if (index >= 0) moveLine(index)
   }
   const { publishing, actions } = feedback
-  const locked = () => !!(peek.active() || feedback.open() || feedback.busy())
+  const locked = () => !!(ui.active() || peek.active() || feedback.open() || feedback.busy())
   const pages = pullPages({
     ctx,
     syntax,
@@ -404,6 +415,7 @@ export function Review({
     rows,
     blocked: () => !!(locked() || menu() || refreshingPR()),
     quote: feedback.quote,
+    context: conversationMenu,
     actions: actions.open,
     quick: feedback.quick,
     badge: actions.badge,
@@ -439,7 +451,7 @@ export function Review({
     const code = side.getChildren().find((c): c is CodeRenderable => "lineInfo" in c)
     return code?.lineInfo.lineSources
   }
-  function clickLine(block: number, x: number, y: number) {
+  function clickLine(block: number, x: number, y: number, e: MouseEvent) {
     if (locked() || menu()) return
     const segment = parts()[block]
     const columns = sides(block)
@@ -455,6 +467,14 @@ export function Review({
           : l.line === number && (columns[0] === side ? l.side === "old" : l.side === "new")),
     )
     if (i < 0) return
+    if (e.button === 2 || e.modifiers.ctrl) {
+      const code = side.getChildren().find((c): c is CodeRenderable => "lineInfo" in c)
+      if (!code) return
+      const l = lines()[i]
+      const offset = x - code.x + code.scrollX + wrapOffset(code.lineInfo, y - code.y)
+      return patchContext(l, sourceColumn(l.text, offset), e)
+    }
+    if (e.button !== 0) return
     focus(true)
     moveLine(i)
   }
@@ -577,6 +597,8 @@ export function Review({
     if (done.includes("Fetched")) void refresh()
   }
   function pause(reason: Wait | "unavailable" | "checking") {
+    ui.close()
+    peek.close()
     wait(reason)
     setState(undefined)
     openMenu(undefined)
@@ -619,6 +641,10 @@ export function Review({
         setFetchNote("")
         if (repo()?.root !== info.root) setOverride(prefs.bases[info.root] ?? "")
         setRepo(info)
+        if (linkedPR) {
+          pullID = pullNumber(linkedPR, await remote(info, signal))
+          linkedPR = undefined
+        }
         remoteState = await github(info, pullID, signal, (original, updated) => {
           if (!signal.aborted) setExtra({ original, updated })
         })
@@ -719,6 +745,15 @@ export function Review({
           : (positions.get(key(result)) ?? prefs.positions[key(result)]))
       native = nativePatches(result, ctx.client, signal)
       void native.catch(() => {})
+      if (
+        state()?.pull?.head !== result.pull?.head ||
+        state()?.from !== result.from ||
+        state()?.scope !== result.scope ||
+        state()?.root !== result.root ||
+        state()?.head !== result.head ||
+        state()?.pull?.number !== result.pull?.number
+      )
+        peek.close()
       batch(() => {
         setState(result)
         const list = tree()
@@ -1009,6 +1044,7 @@ export function Review({
     problem,
   )
   const remoteHelp = [
+    "F4 / F6         PR actions / selected file, commit or conversation",
     "Enter / Tab     Read the selected page · n first diff",
     "Description     m source/render · V select · y copy · yy copy",
     "Discussion      j/k choose · Enter jump · C quote privately",
@@ -1162,6 +1198,306 @@ export function Review({
     dialog()
     changeSource("since", undefined, linked())
   }
+  const flow = workflows({
+    ctx,
+    ui,
+    syntax,
+    state: reviewState,
+    book: feedback.book,
+    notice,
+    active: () => activePanel(),
+    show: (page) => {
+      filterPending(false)
+      select("\0" + page)
+      focus(true)
+    },
+    pick: (file) => {
+      filterPending(false)
+      if (file) pick(file)
+      focus(true)
+    },
+    ask: (text) => askAgent(text),
+    comment: (q) => conversationMenu(q),
+    replace: feedback.replaceCommit,
+    route: (id) => changeSource("github", id),
+  })
+  function conversationMenu(q?: Discussion, sha?: string, e?: MouseEvent) {
+    const s = reviewState(),
+      pr = s?.pull
+    if (!s || !pr || refreshingPR()) return
+    if (sha) {
+      ui.menu(
+        "Commit " + sha.slice(0, 9),
+        [
+          {
+            name: "Inspect commit",
+            run: () =>
+              ui.load("Commit", async (signal) => {
+                const files = await commitFiles(pr, sha, signal)
+                return {
+                  title: sha,
+                  diff: true,
+                  body: files.map((f) => f.file + "\n" + (f.patch ?? "Patch unavailable")).join("\n"),
+                  items: [],
+                }
+              }),
+          },
+          { name: "Copy commit link", run: () => copy("https://github.com/" + pr.slug + "/commit/" + sha) },
+        ],
+        e,
+      )
+      return
+    }
+    if (!q) return reviewMenu(e)
+    const pending = feedback
+      .book()
+      .notes.find((n) => n.quote?.id === q.id && !n.sent && n.status === "pending")
+    const d = feedback.book().replies?.find((r) => r.id === q.id)
+    const options: Choice[] = [
+      {
+        name: "Read conversation",
+        run: () =>
+          ui.open({
+            title: "@" + q.author + " · " + q.state,
+            body: q.body,
+            items: [{ name: "Actions", run: () => conversationMenu(q) }],
+          }),
+      },
+      { name: "Reply, react or resolve…", hint: "a", run: () => actions.open(q) },
+      { name: "Private note…", hint: "C", run: () => feedback.quote(q) },
+      {
+        name: pending ? "Remove from request" : "Select for agent",
+        hint: "Space",
+        run: () => feedback.quick(q),
+      },
+      { name: "Copy PR link", run: () => copy(prLink(pr)) },
+    ]
+    if (q.path && q.line) options.unshift({ name: "Jump to code", run: () => jumpToComment(q) })
+    if (
+      pending?.quote &&
+      (pending.quote.body !== q.body || pending.quote.line !== q.line || pending.source !== pullSource(pr))
+    )
+      options.unshift({
+        name: "Review changed quote…",
+        run: () =>
+          ui.open({
+            title: "Keep private instructions and update quote?",
+            body:
+              "Original\n" + pending.quote!.body + "\n\nCurrent\n" + q.body + "\n\nMy note\n" + pending.body,
+            items: [{ name: "Use the current quote", run: () => feedback.updateQuote(q, pending) }],
+          }),
+      })
+    if (d?.commits?.length) options.push({ name: "Replace cited commit…", run: () => flow.replace(q, d, pr) })
+    ui.menu("@" + q.author + " · " + q.state, options, e)
+  }
+  function reviewMenu(e?: MouseEvent) {
+    const s = reviewState(),
+      pr = s?.pull
+    if (!s || refreshingPR()) return
+    const options: Choice[] = pr
+      ? [
+          { name: "Since last visit", run: () => flow.catchup(s, pr) },
+          { name: "Checks and failures", run: () => flow.jobs(s, pr) },
+          { name: "Merge readiness", run: () => flow.blockers(s, pr) },
+          { name: "Matching worktrees", run: () => flow.sessions(s, pr) },
+          { name: "GitHub review…", hint: "S", run: () => publishing.summary() },
+          { name: "Copy PR link", run: () => copy(prLink(pr)) },
+          { name: "Browse all files at PR head", run: () => flow.browse(s, pr) },
+        ]
+      : [
+          { name: "Branch contents", run: () => flow.report(s) },
+          { name: "Prepare or update PR…", run: () => flow.author(s) },
+          { name: "Investigate issue…", run: () => flow.issuePicker(s) },
+          ...(dirty() ? [{ name: "Ask agent to commit…", run: () => askCommit() }] : []),
+        ]
+    options.push(
+      { name: "Agent test results", run: () => flow.testReport(s) },
+      { name: "Private review…", hint: "R", run: () => feedback.summary() },
+    )
+    if (feedback.thread()) options.push({ name: "Collapse or expand note", run: feedback.toggleThread })
+    ui.menu(pr ? "PR #" + pr.number : s.branch, options, e)
+  }
+  function fileMenu(r: ReviewRow, e?: MouseEvent) {
+    const s = reviewState(),
+      file = r.change,
+      pr = s?.pull
+    if (!s || refreshingPR()) return
+    if (!file) return ui.menu(r.name, [{ name: "Expand or collapse", run: () => toggle(r) }], e)
+    function activate() {
+      if (state()?.files !== s!.files || !files().includes(file!)) throw Error("Review changed")
+      focus(false)
+      pick(r.path)
+    }
+    const options: Choice[] = [
+      {
+        name: "Read patch",
+        run: () => {
+          activate()
+          showFull(false)
+          focus(true)
+        },
+      },
+      { name: "Copy path", run: () => copy(file.file) },
+      {
+        name: "Private file note…",
+        run: () => {
+          activate()
+          feedback.comment()
+        },
+      },
+      {
+        name: "Toggle viewed",
+        hint: "m",
+        run: () => {
+          if (current() === r.path) return feedback.mark()
+          activate()
+          pendingMark = file
+        },
+      },
+      { name: "Review actions…", run: () => reviewMenu() },
+    ]
+    if (pr) {
+      if (file.status !== "D")
+        options.unshift({ name: "Read file at PR head", run: () => flow.inspect(s, pr, file.file, 1) })
+      options.push(
+        {
+          name: "Draft GitHub comment…",
+          run: () => {
+            activate()
+            publishing.comment()
+          },
+        },
+        {
+          name: "Copy revision link",
+          run: async () =>
+            copy(
+              linkFile(
+                pr.slug,
+                file.status === "D" ? await mergeBase(pr, AbortSignal.timeout(10000)) : pr.head,
+                file.file,
+              ),
+            ),
+        },
+      )
+    } else if (s.scope !== "turn")
+      options.unshift({
+        name: "Show file",
+        run: () => {
+          activate()
+          showFull(true)
+          focus(true)
+        },
+      })
+    ui.menu(file.file, options, e)
+  }
+  let pendingMark: Comparison["files"][number] | undefined
+  createEffect(() => {
+    if (pendingMark && change() !== pendingMark) pendingMark = undefined
+    if (pendingMark && preview() && change() === pendingMark) {
+      pendingMark = undefined
+      untrack(() => feedback.mark())
+    }
+  })
+  function pickerActions(i: number, e?: MouseEvent) {
+    const name = items()[i]
+    if (menu() === "pull" && !picker.authors()) {
+      const number = Number(/^#(\d+)/.exec(name)?.[1]),
+        slug = picker.page()?.slug
+      if (!number || !slug) return
+      ui.menu(
+        "#" + number,
+        [
+          {
+            name: "Read PR",
+            run: () => {
+              dialog()
+              changeSource("github", number)
+            },
+          },
+          { name: "Copy PR link", run: () => copy("https://github.com/" + slug + "/pull/" + number) },
+        ],
+        e,
+      )
+    } else if (menu() === "discussion") {
+      const q = discussion()[i]
+      if (q) {
+        dialog()
+        conversationMenu(q, undefined, e)
+      }
+    }
+  }
+  function patchContext(l: SourceLine, col?: number, e?: MouseEvent) {
+    const s = state(),
+      file = change(),
+      shown = preview()
+    if (!s || !file) return
+    const source =
+      l.side === "old" && shown?.delta ? { ...s, from: "", files: [{ ...file, patch: shown.text }] } : s
+    const t = { ...symbolTarget(source, file.file, l), col }
+    if (e?.modifiers.ctrl && e.button === 0) {
+      if (identifierAt(l.text, col ?? -1)) peek.open(t, true, true)
+      return
+    }
+    const pr = s.pull
+    const options: Choice[] = [
+      { name: "Follow definition", hint: "gd", run: () => peek.open(t, true, true) },
+      { name: "Find references", hint: "gr", run: () => peek.open(t, false) },
+      { name: "Type and documentation", run: () => peek.inspect(t, ui) },
+      { name: "Copy location", run: () => copy(file.file + ":" + l.line) },
+    ]
+    if (!t.revision)
+      options.push({
+        name: "Line history",
+        run: () =>
+          ui.load("Line history", async (signal) => {
+            const data = await lineHistory(t.root, t.path, t.row, signal)
+            return {
+              title: file.file,
+              body: data.body,
+              items: data.link
+                ? [
+                    { name: "Read linked PR", run: () => switchView("github", data.link) },
+                    { name: "Copy PR link", run: () => copy(data.link!) },
+                  ]
+                : [],
+            }
+          }),
+      })
+    if (pr && !shown?.delta)
+      options.push({
+        name: "Read this revision",
+        run: async () => {
+          const old = l.side === "old"
+          const sha = old ? await mergeBase(pr, AbortSignal.timeout(12000)) : pr.head
+          return flow.inspect(s, pr, old ? (file.previous ?? file.file) : file.file, l.line, sha)
+        },
+      })
+    ui.menu(file.file + ":" + l.line, options, e)
+  }
+  async function askAgent(text: string) {
+    if (!activePanel() || prompting) return
+    prompting = true
+    try {
+      const answer = await ctx.ui.dialog.prompt({
+        title: "Private agent request · " + (session ? "current session" : "new session"),
+        description: "Check the quoted text. Enter sends, Esc cancels.",
+        value: text,
+      })
+      if (!answer?.trim() || !activePanel()) return
+      targetReady(ctx, { session, directory: sessionDir, active: activePanel })
+      if (session) {
+        await submit(ctx, session, sessionDir, answer)
+        if (activePanel()) panel.close()
+      } else {
+        const id = await sendHome(answer)
+        if (activePanel()) ctx.ui.router.navigate({ type: "session", sessionID: id })
+      }
+    } catch {
+      notice("Delivery unconfirmed · check the conversation")
+    } finally {
+      prompting = false
+    }
+  }
   function accept(i: number) {
     const active = menu(),
       value = items()[i]
@@ -1172,7 +1508,9 @@ export function Review({
       else if (cmd === "review") {
         if (refreshingPR()) return notice("Refreshing GitHub · wait for updated files")
         feedback.summary()
-      } else if (cmd === "scope") dialog("source")
+      } else if (cmd === "actions") reviewMenu()
+      else if (cmd === "pr" && !remoteView() && state()) flow.author(state()!)
+      else if (cmd === "scope") dialog("source")
       else if (cmd === "layout auto") setLayout("auto")
       else notice(":q   :scope   :review   :layout auto")
       return
@@ -1306,6 +1644,7 @@ export function Review({
     e.preventDefault()
     e.stopPropagation()
     const key = keyName(e)
+    if (ui.active()) return ui.key(e)
     if (peek.active() && !waiting()) return void peek.key(key)
     if (waiting()) {
       peek.close()
@@ -1317,7 +1656,21 @@ export function Review({
       return
     }
     if (locked()) return feedback.key(e)
-    if (menu()) return modalKey(e, key)
+    if (menu()) {
+      if (key === "f4" || key === "menu") return pickerActions(choice())
+      return modalKey(e, key)
+    }
+    if (visual() === undefined && !refreshingPR() && !e.repeated) {
+      if (key === "f8") return peek.forward()
+      if (key === "f4") return reviewMenu()
+      if (key === "f6" || key === "menu") {
+        if (page() === "Discussion") return conversationMenu(pages.item())
+        if (page() === "Commits") return conversationMenu(undefined, pages.selectedCommit()?.sha)
+        if (page()) return reviewMenu()
+        if (reading() && line()) return patchContext(line()!)
+        if (row()) return fileMenu(row()!)
+      }
+    }
     if (refreshingPR() && ["S", "R", "m", "s", "c", "C", "z", "V", "t", "a", " ", "space"].includes(key))
       return notice("Refreshing GitHub · wait for updated files")
     if (visual() !== undefined) {
@@ -1475,6 +1828,7 @@ export function Review({
     if (prompting || !panel.focused) return
     e.preventDefault()
     e.stopPropagation()
+    if (ui.active()) return ui.paste(new TextDecoder().decode(e.bytes))
     if (waiting() || menuHelp()) return
     if (locked()) return feedback.paste(new TextDecoder().decode(e.bytes))
     if (["files", "base", "command", "pull"].includes(menu() ?? "")) {
@@ -1600,7 +1954,7 @@ export function Review({
                     ref={(el: DiffRenderable) => {
                       blocks.set(i(), el)
                     }}
-                    onMouseDown={(e: MouseEvent) => clickLine(i(), e.x, e.y)}
+                    onMouseDown={(e: MouseEvent) => clickLine(i(), e.x, e.y, e)}
                     diff={part.patch}
                     view={view()}
                     filetype={language(current())}
@@ -1660,7 +2014,7 @@ export function Review({
             ref={(el: LineNumberRenderable) => {
               blocks.set(0, el)
             }}
-            onMouseDown={(e: MouseEvent) => clickLine(0, e.x, e.y)}
+            onMouseDown={(e: MouseEvent) => clickLine(0, e.x, e.y, e)}
             width="100%"
             fg={muted()}
             paddingRight={2}
@@ -1814,8 +2168,10 @@ export function Review({
                     flexDirection="row"
                     paddingRight={1}
                     backgroundColor={page() === r.page ? active() : surface()}
-                    onMouseDown={() => {
+                    onMouseDown={(e) => {
                       if (menu() || locked() || visual() !== undefined) return
+                      if (e.button === 2) return reviewMenu(e)
+                      if (e.button !== 0) return
                       select(r.path)
                       focus(narrow())
                     }}
@@ -1853,8 +2209,11 @@ export function Review({
                     flexDirection="row"
                     gap={1}
                     backgroundColor={selected() ? active() : surface()}
-                    onMouseDown={() => {
+                    onMouseDown={(e) => {
                       if (menu() || locked() || visual() !== undefined) return
+                      if (e.button === 2) return fileMenu(r(), e)
+                      if (e.button !== 0) return
+                      ctx.renderer.clearSelection()
                       focus(false)
                       select(r().path)
                       if (!r().change) toggle(r())
@@ -2038,6 +2397,11 @@ export function Review({
             {bottomHints()}
           </text>
         </box>
+        <Show when={!locked() && !menu() && panel.width >= 88 && !waiting() && visual() === undefined}>
+          <text fg={accent()} flexShrink={0} onMouseDown={(e) => reviewMenu(e)}>
+            F4 Actions
+          </text>
+        </Show>
         <text fg={accent()}>{sequence()}</text>
         <text
           fg={accent()}
@@ -2053,6 +2417,7 @@ export function Review({
       </box>
       <feedback.Overlay />
       <peek.Overlay />
+      <ui.Overlay />
       <publishing.Overlay />
       <actions.Overlay />
       <Show when={menu() && menuHelp()}>
@@ -2131,7 +2496,10 @@ export function Review({
               <box
                 height={1}
                 backgroundColor={choice() === start() + i ? active() : surface()}
-                onMouseDown={() => accept(start() + i)}
+                onMouseDown={(e) => {
+                  if (e.button === 2) pickerActions(start() + i, e)
+                  else if (e.button === 0) accept(start() + i)
+                }}
               >
                 <text truncate fg={choice() === start() + i ? accent() : theme().text.base}>
                   {(choice() === start() + i ? "▸ " : "  ") + label(entry())}
