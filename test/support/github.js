@@ -23,6 +23,7 @@ export function responses(head = "a".repeat(40)) {
     head: { sha: "c".repeat(40), ref: "timeout", repo },
   }
   const data = {
+    user: { login: "reviewer" },
     pulls: [current, other],
     graphql: {
       data: {
@@ -30,7 +31,15 @@ export function responses(head = "a".repeat(40)) {
           pullRequest: {
             reviewThreads: {
               pageInfo: { hasNextPage: false },
-              nodes: [{ isResolved: false, comments: { nodes: [{ id: "comment1" }] } }],
+              nodes: [
+                {
+                  id: "thread1",
+                  viewerCanResolve: true,
+                  viewerCanUnresolve: true,
+                  isResolved: false,
+                  comments: { nodes: [{ id: "comment1" }] },
+                },
+              ],
             },
           },
         },
@@ -73,10 +82,10 @@ export function responses(head = "a".repeat(40)) {
       },
     ]
     data["issues/" + p.number + "/comments"] = [
-      { node_id: "other", user: { login: "jo" }, body: "The load test is ready." },
+      { id: 2, node_id: "other", user: { login: "jo" }, body: "The load test is ready." },
     ]
     data[path + "/reviews"] = [
-      { node_id: "review", user: { login: "kim" }, body: "Looks good to me.", state: "APPROVED" },
+      { id: 3, node_id: "review", user: { login: "kim" }, body: "Looks good to me.", state: "APPROVED" },
     ]
     data["commits/" + p.head.sha + "/check-runs"] = {
       check_runs: [{ status: "completed", conclusion: p === current ? "failure" : "success" }],

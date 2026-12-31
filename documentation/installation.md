@@ -1,25 +1,27 @@
 # Install Stargate
 
-Stargate is a terminal plugin for local OpenCode sessions. Version 0.0.1 targets Linux. Until the first npm preview is available, use a checkout. Pick one installation method to avoid duplicate plugin entries.
+Stargate is a terminal plugin for local OpenCode sessions on Linux. We tested [version 0.0.1](https://www.npmjs.com/package/opencode-stargate/v/0.0.1) with OpenCode 2.6.7 and 2.7.0. Use one installation method at a time to avoid duplicate plugin entries.
 
 ## From npm
 
-Once the preview is available, use the [OpenCode plugin manager](https://opencode.ai/docs/plugins/#manage).
+Install the preview with the [OpenCode plugin manager](https://opencode.ai/docs/plugins/#manage). Include `@next` to select the preview channel.
 
 ```sh
 opencode plugin add opencode-stargate@next
 ```
 
-The command updates your global `cli.json`. Open a new terminal session with `opencode` in your project. At an empty prompt, press `Alt+E` or type `/sge`. You can browse from Home before starting a conversation. Use `?` for help.
+OpenCode adds the plugin to your global `cli.json`. Start `opencode` in a project directory. At the empty prompt, press `Alt+E` or type `/sge`. You should see your project files on the left. Press `?` for shortcuts or `Esc` to return to OpenCode.
 
-The `next` tag follows early releases when you request an update. Check and install an update with these commands.
+To check which version is installed, run the first command. Run the second to update to the newest preview.
 
 ```sh
 opencode plugin check opencode-stargate@next
 opencode plugin update opencode-stargate@next
 ```
 
-To remove the entry, run `opencode plugin remove opencode-stargate@next`. To pin the first release after it goes live, remove the tag entry and run `opencode plugin add opencode-stargate@0.0.1`. Use the same package specifier when removing a pin. Removing the plugin leaves [private review data](feedback.md#verify-a-fix) on disk.
+To uninstall, run `opencode plugin remove opencode-stargate@next`. OpenCode keeps your other settings and [private review data](feedback.md#verify-a-fix).
+
+To stay on 0.0.1, remove the `@next` entry if installed, then run `opencode plugin add opencode-stargate@0.0.1`. To remove that version, run `opencode plugin remove opencode-stargate@0.0.1`.
 
 ## Optional tools
 
@@ -37,7 +39,8 @@ Install the tools for the features you use. The packaged plugin loads without a 
 
 ## Troubleshooting
 
-- If `plugin add` reports a missing package, check that the preview has been published and the npm registry is reachable. A checkout works before publication.
+- If OpenCode says `Plugin package has no server, GUI, or TUI entrypoint`, run `opencode plugin add opencode-stargate@next`. Omitting `@next` can select npm's `0.0.0-stage` placeholder.
+- If `plugin add` cannot find the package, check that OpenCode can reach the npm registry and your command includes `@next` or `@0.0.1`.
 - If the shortcut has no effect, start a fresh local OpenCode window, clear the native prompt and try `/sge`. A nonempty native prompt keeps its existing Alt+E binding. Check for an old local path in `cli.json`.
 - If search or editing reports a missing program, install the tool and restart OpenCode from a shell where `command -v rg` or `command -v vim` succeeds. You can still press Tab to read files.
 - If Review cannot find a base, open a Git worktree and press `B` to choose a branch. Opening Explorer or local Review can fetch the configured Git remote.

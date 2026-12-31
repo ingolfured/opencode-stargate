@@ -19,6 +19,7 @@ import {
   toggleMark,
 } from "../../dist/review/feedback.js"
 import { pullFiles } from "../../dist/github/pulls.js"
+import { blankDraft, reviewPayload, validateAnchors } from "../../dist/review/publication.js"
 import { reports, testResults } from "../../dist/review/turn.js"
 import { compare, repository } from "../../dist/git/comparison.js"
 import { checkpoint, discard, snapshot, verifyFixes } from "../../dist/review/store.js"
@@ -117,6 +118,28 @@ bench(
   },
   10,
 )
+// Time only local work. Do not include GitHub availability in this budget.
+{
+  const pull = { head: "a".repeat(40), base: "b".repeat(40) }
+  const s = { ...state, scope: "github", pull, files: pullFiles(githubFiles) }
+  const draft = blankDraft(pull)
+  const selection = anchor(sourceLines(githubFiles[0].patch), 1)
+  draft.comments = s.files
+    .slice(0, 100)
+    .map((f) => ({ file: f.file, body: "Check the timeout", anchor: selection }))
+  const signal = new AbortController().signal
+  const samples = []
+  for (let i = 0; i < 35; i++) {
+    const start = performance.now()
+    await validateAnchors(s, draft, signal)
+    const payload = reviewPayload(pull, draft, "COMMENT")
+    if (i >= 5) samples.push(performance.now() - start)
+    assert.equal(payload.comments.length, 100)
+    assert.equal(payload.comments[99].path, s.files[99].file)
+    assert.equal(payload.comments[0].side, "RIGHT")
+  }
+  report("Validate 100 GitHub comments", samples, 20)
+}
 const message = b.notes.map((_, i) => "#" + (i + 1) + " addressed - Fix verified by tests").join("\n")
 bench(
   "Parse 25 agent reports",

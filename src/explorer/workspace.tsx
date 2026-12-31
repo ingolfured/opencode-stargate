@@ -1,3 +1,4 @@
+import { Markdown, renderable } from "../common/markdown.js"
 import { symbolPeek } from "../common/peek.js"
 import { syntaxRules, withFallback } from "../common/syntax.js"
 import {
@@ -103,15 +104,8 @@ const deletions = new Map<string, Receipt[]>()
 const drafts = new Map<string, string>()
 const pending = new Set<string>()
 const origin = { row: 0, col: 0 }
-// Markdown constructs a view for each block. Keep huge generated documents
-// on the windowed source path instead of tying up keyboard input.
 function canRender(file?: Source) {
-  return (
-    file?.language === "markdown" &&
-    !file.partial &&
-    file.display.length <= 128 * 1024 &&
-    file.lines.length <= 2000
-  )
+  return file?.language === "markdown" && !file.partial && renderable(file.display, file.lines.length)
 }
 function languageName(file: Source) {
   return file.language === "typescriptreact" ? "TSX" : (file.language ?? "Plain text")
@@ -1710,15 +1704,7 @@ export function Workspace({
         }}
         contentOptions={{ paddingX: 2, paddingY: 1 }}
       >
-        <markdown
-          content={props.file.display}
-          syntaxStyle={highlighted()}
-          fg={t().text.base}
-          conceal={true}
-          concealCode={false}
-          streaming={false}
-          tableOptions={{ borderColor: t().border.base, wrapMode: "word" }}
-        />
+        <Markdown ctx={ctx} text={props.file.display} syntax={highlighted()} />
       </scrollbox>
     )
   }

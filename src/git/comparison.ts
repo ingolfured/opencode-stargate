@@ -40,6 +40,8 @@ export type Change = {
 }
 export type Discussion = {
   id: string
+  thread?: string
+  time?: string
   author: string
   body: string
   path?: string
@@ -48,6 +50,10 @@ export type Discussion = {
   state: string
 }
 export type Pull = {
+  description?: string
+  commitCount?: number
+  authenticated?: boolean
+  draft?: boolean
   sameRepo: boolean
   slug: string
   number: number
@@ -297,14 +303,14 @@ export async function compare(
   }
   const needsBase = scope === "branch" || scope === "committed"
   if (needsBase) {
-    if (!head) return { ...state, problem: "No commits yet. Use d for Uncommitted." }
+    if (!head) return { ...state, problem: "No commits yet. Use d → More for Uncommitted." }
     const tip = base && (await commit(git, selected ? base : "refs/remotes/" + base))
     if (!tip)
       return {
         ...state,
         problem:
           (base ? label(base) + " is unavailable." : "No default base found.") +
-          " Press B to choose a branch or d for Uncommitted.",
+          " Press B to choose a branch or d → More for Uncommitted.",
       }
     const [fork, distance] = await Promise.all([
       optional(git("merge-base", "--all", tip, head)),
@@ -326,7 +332,7 @@ export async function compare(
     "--porcelain=v1",
     "--no-renames",
     "-z",
-    disk ? "--untracked-files=all" : "--untracked-files=no",
+    disk ? "--untracked-files=all" : "--untracked-files=normal",
   )
   const extras = new Set<string>()
   for (const item of status.split("\0")) {
@@ -335,6 +341,10 @@ export async function compare(
     if (scope !== "committed" && (/U/.test(code) || code === "AA" || code === "DD"))
       return { ...state, problem: "Merge conflict in " + label(item.slice(3)) + ". Resolve it and press r." }
     if (code === "??") {
+      if (!disk) {
+        state.local++
+        continue
+      }
       if (item.endsWith("/")) continue
       if (item.includes("\uFFFD")) throw Error("Unreadable Git path")
       extras.add(item.slice(3))

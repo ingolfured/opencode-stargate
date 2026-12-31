@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {
   command,
+  editText,
   cursor,
   motion,
   pageStep,
@@ -108,4 +109,25 @@ test("half-page jumps follow the visible height and always move at least one row
   assert.equal(pageStep("ctrl+u", 9), -4)
   assert.equal(pageStep("ctrl+d", 27), 13)
   assert.equal(pageStep("down", 9), 0)
+})
+
+test("review editors delegate suspended shortcuts without changing the host settings or repeating text", () => {
+  const traits = { suspend: true, status: "host" }
+  const edits = []
+  const input = {
+    traits,
+    handleKeyPress(key) {
+      if (key.name === "backspace" && this.traits.suspend) return false
+      if (key.name === "delete" && !this.traits.suspend) throw Error("edit failed")
+      if (key.name === "delete") return false
+      edits.push(key.name)
+      return true
+    },
+  }
+  editText(input, { name: "a" })
+  editText(input, { name: "backspace" })
+  assert.deepEqual(edits, ["a", "backspace"])
+  assert.equal(input.traits, traits)
+  assert.throws(() => editText(input, { name: "delete" }), /edit failed/)
+  assert.equal(input.traits, traits)
 })

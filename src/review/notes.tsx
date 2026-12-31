@@ -1,9 +1,11 @@
 import { createMemo, createSignal, Show, Index, onCleanup } from "solid-js"
+import { conversations } from "./conversations.js"
+import { githubComposer } from "./publish.js"
 import { randomUUID } from "node:crypto"
 import type { KeyEvent, TextareaRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { copy, type Props } from "../common/host.js"
 import { clean, label, clamp } from "../common/files.js"
-import { keyName, pageStep, character } from "../common/controls.js"
+import { keyName, pageStep, character, editText } from "../common/controls.js"
 import {
   compare,
   detail,
@@ -61,6 +63,7 @@ type Input = Props & {
   cancel: () => void
   pick: (path: string) => void
   visit: (note: Note) => void
+  jumpToComment: (item: { path: string; line?: number; side?: "new" | "old" }) => void
   notice: (s: string) => void
   reload: () => void
 }
@@ -178,7 +181,10 @@ export function reviewNotes(p: Input) {
     (session
       ? label(ctx.data.session.get(session)?.title || "Current session") + " · " + session.slice(-8)
       : "New session · " + label(p.sessionDir))
-  const frozen = () => !!(open() || busy() || p.visual() !== undefined)
+  const controls = { book, save, task, busy, report, error, viewed, close, signal }
+  const publishing = githubComposer(p, controls)
+  const actions = conversations(p, { ...controls, warningText })
+  const frozen = () => !!(open() || actions.mode() || publishing.mode() || busy() || p.visual() !== undefined)
   function defer() {
     if (!frozen()) return false
     pendingRefresh = true
@@ -227,7 +233,7 @@ export function reviewNotes(p: Input) {
     try {
       await fn()
     } catch (e) {
-      if (open()) report(msg(e))
+      if (open() || actions.mode() || publishing.mode()) report(msg(e))
       else p.notice(msg(e))
     } finally {
       work("")
@@ -266,6 +272,7 @@ export function reviewNotes(p: Input) {
   function next(s: Comparison, file: string) {
     const nextFile = nextPending(s.files, file, marks().todo)
     if (nextFile) p.pick(nextFile)
+    else if (s.pull && (publishing.draft() || (!saved().length && !dirty()))) publishing.summary()
     else summary()
   }
   function mark() {
@@ -323,10 +330,19 @@ export function reviewNotes(p: Input) {
       start(n, skip)
     })
   }
-  function quote(q: Discussion, followup?: string) {
+  function quote(q: Discussion, followup?: string, quick = false) {
     const s = p.state()
     if (!s?.pull) return
     if (book().attempt) return summary()
+    const picked = book().notes.find((n) => n.status === "pending" && n.quote?.id === q.id)
+    if (quick && picked && !picked.quick) return p.notice("Already included · R to edit your note")
+    if (quick && picked)
+      return void task("Updating…", async () => {
+        await save((b) => {
+          b.notes.find((n) => n.id === picked.id)!.status = "resolved"
+        })
+        p.notice("Removed from agent request")
+      })
     const file = s.files.find((row) => row.file === q.path)
     const f = file ?? { file: q.path ?? "PR discussion", status: "M", additions: 0, deletions: 0 }
     if (protectedFile(f)) return p.notice("Sensitive path · preview hidden")
@@ -335,6 +351,20 @@ export function reviewNotes(p: Input) {
       const lines = file && q.line ? sourceLines((await detail(s, file, false, signal)).text) : []
       const i = lines.findIndex((l) => l.line === q.line && l.side === q.side)
       const n = newNote(s, f, digest(q.body), i < 0 ? undefined : anchor(lines, i))
+      if (quick) {
+        await save((b) => {
+          const prior = b.notes.find(
+            (item) => item.quick && !item.sent && item.status === "resolved" && item.quote?.id === q.id,
+          )
+          saveNote(
+            b,
+            { ...n, id: prior?.id ?? n.id, quote: q, quick: true },
+            "Address this feedback if appropriate. Explain any concerns.",
+            false,
+          )
+        })
+        return p.notice("Selected for agent · R Review")
+      }
       start({ ...n, quote: q, followup })
     })
   }
@@ -526,6 +556,8 @@ export function reviewNotes(p: Input) {
     setOpen("help")
   }
   function key(e: KeyEvent) {
+    if (actions.mode()) return actions.key(e)
+    if (publishing.mode()) return publishing.key(e)
     const k = keyName(e)
     const escape = k === "escape" || k === "ctrl+c"
     if (busy()) {
@@ -557,7 +589,7 @@ export function reviewNotes(p: Input) {
           () => report("Copied"),
           () => report("Clipboard unavailable"),
         )
-      else input?.handleKeyPress(e)
+      else editText(input, e)
       return
     }
     if (k === "?") return help()
@@ -603,6 +635,8 @@ export function reviewNotes(p: Input) {
     if (k === "x" || k === "z") alter(n, k)
   }
   function paste(value: string) {
+    if (actions.mode()) return actions.paste(value)
+    if (publishing.mode()) return publishing.paste(value)
     if (!busy() && (open() === "note" || open() === "skip"))
       input?.insertText(clean(value.replace(/\r\n?/g, "\n")))
   }
@@ -619,6 +653,9 @@ export function reviewNotes(p: Input) {
           ...(item.quote ? ["@" + item.quote.author + "  " + item.quote.body] : []),
           "You    " + clean(item.body),
           ...(item.reply ? ["Agent  " + label(item.reply.text)] : []),
+          ...(item.quote && book().replies?.some((r) => r.id === item.quote!.id)
+            ? ["Reply draft · Alt+G → Discussion → a"]
+            : []),
         ].join("\n"),
       )
       .join("\n\n")
@@ -955,7 +992,9 @@ export function reviewNotes(p: Input) {
     )
   }
   return {
-    open,
+    open: () => open() || actions.mode() || publishing.mode(),
+    actions,
+    publishing,
     busy,
     restore,
     prepare,
@@ -963,6 +1002,7 @@ export function reviewNotes(p: Input) {
     thaw,
     comment,
     quote,
+    quick: (q: Discussion) => quote(q, undefined, true),
     thread,
     activeFixes: createMemo(() => activeFixes(book())),
     originalRow: createMemo(() => originalRow(thread(), book().run, p.lines())),

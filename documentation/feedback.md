@@ -2,11 +2,13 @@
 
 ## Leave feedback
 
+These keys apply to local Review. In GitHub PRs use **Shift+C** for a private note. Plain **c** in the PR diff starts a [GitHub draft](github.md#submit-a-github-review).
+
 1. In the tree, press `c` to comment on a file. In the patch, use `j/k` or click a line, then press `c`. For a range, press `V`, move, then press `c`. Removed lines use the old numbers. Added and context lines use the new numbers. Select each side and hunk separately.
 2. Check the path and excerpt. Enter inserts a newline. **Ctrl+Enter** or **F2** saves the comment locally. `Esc` keeps unfinished text as a draft. `F1` opens help. A dot marks a file with notes.
 3. Press `m` to mark a file viewed and advance to the next unseen file. Press it again on a viewed file to unmark it. Use `s` to skip with a reason. Changed content clears the matching mark on refresh. After a push, GitHub marks carry over when the path, file ID and patch still match. Recheck pending notes against the new revision.
-4. **R** or `:review` opens the summary at any time. Marking the last file opens it too. Enter visits a note. `e` edits it, `x` excludes a pending note as a draft, and `z` resolves or reopens a note. If a location needs rechecking, exclude the old note and add a new one on the current code.
-5. **P** previews the exact outgoing message. From the summary only, **Ctrl+Enter** or **:submit** sends pending comments in one request. While Stargate prepares a checkpoint, `Esc` or `Ctrl+C` cancels and keeps your notes. Once the status says Sending, wait for confirmation. Partial reviews are fine. Check the target first. Home creates a new session on explicit send. A chat uses its current idle session. The selected excerpts and comments go to the configured agent and potentially its model provider. Stargate never posts review comments to GitHub.
+4. **R** or `:review` opens the summary at any time. Marking the last file in local Review opens it too. Enter visits a note. `e` edits it, `x` excludes a pending note as a draft, and `z` resolves or reopens a note. If a location needs rechecking, exclude the old note and add a new one on the current code.
+5. **P** previews the exact outgoing message. From the summary only, **Ctrl+Enter** or **:submit** sends pending comments in one request. While Stargate prepares a checkpoint, `Esc` or `Ctrl+C` cancels and keeps your notes. Once the status says Sending, wait for confirmation. Partial reviews are fine. Check the target first. Home creates a new session on explicit send. A chat uses its current idle session. The selected excerpts and comments go to the configured agent and potentially its model provider. This private handoff keeps your agent notes off GitHub.
 
 ## Verify a fix
 

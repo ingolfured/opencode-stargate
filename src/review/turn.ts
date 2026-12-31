@@ -2,7 +2,16 @@ import type { Context } from "@opencode/plugin/tui/context"
 import type { SessionMessageInfo } from "@opencode/client"
 import { stripVTControlCharacters } from "node:util"
 import { label } from "../common/files.js"
-import { digest, type Book, type Note, type ReviewRun, type TestResult } from "./feedback.js"
+import { gitReader } from "../git/status.js"
+import {
+  digest,
+  replySource,
+  threads,
+  type Book,
+  type Note,
+  type ReviewRun,
+  type TestResult,
+} from "./feedback.js"
 import { loadBook, writeBook } from "./store.js"
 
 type End = { outcome: NonNullable<ReviewRun["outcome"]>; text: string; failures?: string[] }
@@ -136,17 +145,52 @@ export function reports(text: string) {
   return lines
 }
 
-export function recordOutcome(b: Book, end: End) {
+// Public proposals have their own explicit format. Never promote a private
+// status line, tool output or incomplete turn to a reply.
+function proposals(text: string, commits: Set<string>) {
+  const drafts = new Map<number, { body: string; commits: string[] } | undefined>()
+  for (const line of plainLines(text)) {
+    const m = /^REPLY #([1-9]\d{0,6})\s*\|\s*([^|]*)\|\s*(.*)$/.exec(line)
+    if (!m) continue
+    const key = Number(m[1]),
+      ids = [...new Set(m[2].trim().split(/\s*,\s*/))],
+      body = label(m[3]).trim()
+    drafts.set(
+      key,
+      !drafts.has(key) &&
+        body &&
+        body.length <= 2000 &&
+        ids.length <= 8 &&
+        ids.every((id) => commits.has(id) && /^[a-f0-9]{40}$/.test(id))
+        ? { body, commits: ids }
+        : undefined,
+    )
+  }
+  return drafts
+}
+export function recordOutcome(b: Book, end: End, commits = new Set<string>()) {
   const run = b.run!
   if (run.outcome) return
   run.outcome = end.outcome
   if (end.failures?.length) run.failures = end.failures
-  if (end.outcome !== "succeeded") return
-  run.tests = testResults(end.text)
-  const results = reports(end.text)
+  const text = end.outcome === "succeeded" ? end.text : ""
+  if (end.outcome === "succeeded") run.tests = testResults(text)
+  const results = reports(text)
+  const drafts = proposals(text, commits)
+  const { roots } = threads(b)
   b.notes.forEach((n, i) => {
     if (n.sent !== run.id || n.status !== "sent") return
+    const q = n.quote ?? roots.get(n.id)?.quote
+    const draft = drafts.get(i + 1)
     const report = results.get(i + 1)
+    if (q && q.id !== "description" && !n.analysis) {
+      const previous = b.replies?.find((d) => d.id === q.id)
+      if (!previous?.edited && b.delivery?.id !== q.id) {
+        if (previous) b.replies = b.replies!.filter((d) => d !== previous)
+        if (report?.addressed && draft)
+          (b.replies ??= []).push({ id: q.id, source: replySource(q), ...draft })
+      }
+    }
     if (!report) return
     n.reply = report
     if (report.addressed) n.status = "addressed"
@@ -158,6 +202,7 @@ export async function finishRun(
   b: Book,
   signal: AbortSignal,
   acknowledge = false,
+  root?: string,
 ): Promise<Book | Wait> {
   if (!b.run || b.run.outcome) return b
   const stop = AbortSignal.any([signal, AbortSignal.timeout(10000)])
@@ -171,8 +216,27 @@ export async function finishRun(
   if (ctx.data.session.status(b.run.target) === "running") return "running"
   if (typeof result === "string" && !(result === "missing" && acknowledge)) return result
   const end: End = typeof result === "string" ? { outcome: "unknown", text: "" } : result
+  const start = b.snapshot?.head
+  let ids = ""
+  if (
+    root &&
+    end.outcome === "succeeded" &&
+    end.text.includes("REPLY #") &&
+    start &&
+    /^[a-f0-9]{40}$/.test(start)
+  ) {
+    ids = await gitReader(root, signal)(
+      "log",
+      "--format=%H",
+      "--ancestry-path",
+      "-256",
+      start + "..HEAD",
+      "--",
+    ).catch(() => "")
+    signal.throwIfAborted()
+  }
   try {
-    return await writeBook(dir, b, (next) => recordOutcome(next, end))
+    return await writeBook(dir, b, (next) => recordOutcome(next, end, new Set(ids.trim().split("\n"))))
   } catch (e) {
     // A second terminal may have picked up the very same idle event.
     const latest = await loadBook(dir, b.review)

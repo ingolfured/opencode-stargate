@@ -2,21 +2,93 @@
 
 ## Read a GitHub pull request
 
-Press **Alt+G** or **/sgg** for the current branch’s PR on GitHub.com. From either Review screen, press **d** then **g** to browse the first 100 open PRs in the tracked remote repository. Filter by title or author. Press Enter to open the highlighted row. For example, typing `7` can list #73 above a separate #7 lookup. Type `#7` to put the exact number first, or paste a PR URL from the same repository. Press `F1` for menu shortcuts and `Esc` to return. **Alt+R** returns to local Review.
+Press **Alt+G** or **/sgg** for the current branch’s PR on GitHub.com. If the branch has no open PR, has several matches or you’re on a detached HEAD, Stargate opens the PR picker. Press **Esc** to return to OpenCode. If GitHub is unavailable, press **r** to retry.
 
-- **t** opens the description, inline comments, reviews and conversation. Use `j/k` to choose an item, `Ctrl+D/U` to scroll and `Enter` to jump to an inline comment’s location.
-- **c** in the discussion quotes just that item and its matching source line when available. Add your own private note. In the diff, comment on lines or files as usual. **R** then **P** previews the handoff to OpenCode. GitHub remains read-only, including when you mark a file viewed or resolve a local note.
+From either Review screen, press **d** then **g** to switch PRs. Press **F1** for shortcuts, **Enter** to open a row or **Esc** to go back. **Alt+R** returns to local Review.
+
+| Key                  | In the PR picker                                                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Type                 | Fuzzy find in loaded titles and usernames. Use `#7` for an exact number or paste a PR URL from the same repo.                                |
+| `@`                  | Pick an author with ↑↓ and Enter. Type part of a username to narrow the list. Esc cancels the suggestion.                                    |
+| `Ctrl+R`             | Toggle open PRs where someone requested your review directly. Most recently updated first.                                                   |
+| `Tab` or `Shift+Tab` | Cycle Open, Merged, Closed without merging and All, in either direction.                                                                     |
+| `Ctrl+A`             | Cycle Anyone, Me and Others. Personal filters need GitHub authentication. An explicit login works on public repositories without signing in. |
+| `Ctrl+F`             | Toggle GitHub text search across the repository. In this mode typed words go to GitHub after a short pause.                                  |
+| `Ctrl+L`             | Load more matching PRs. You can also click the load action.                                                                                  |
+| `Ctrl+W`             | Clear the query and reset the filters.                                                                                                       |
+
+**Review requests.** Press `Ctrl+R` or click **Requests**. Stargate keeps your text and colleague filters, switches to Open and clears an incompatible Me author filter. Press it again to restore your prior search. If you edited the query, the second press keeps your edits and removes the request filter. A new update can bring an older PR back to the top. The order uses the last PR update, which can include comments. Fuzzy matches still rank by relevance.
+
+Stargate uses [GitHub’s review filters](https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests#search-by-pull-request-review-status-and-reviewer). For direct and team requests together, enter `review-requested:@me` in a cleared search. Without a GitHub login, use `user-review-requested:USERNAME` for a public repository.
+
+Combine filters such as `is:merged author:alice` or `is:all base:master`. Author suggestions combine the authors of loaded PRs with up to 100 [repository contributors](https://docs.github.com/en/rest/repos/repos#list-repository-contributors), requested only when you open suggestions. Bots appear last.
+
+Stargate requests the newest 100 matches first and shows how many remain outside the local fuzzy search. Load more fills the first 1,000, then requests up to 1,000 more at a time in pages of 100. Stargate continues past [GitHub’s search limit](https://docs.github.com/en/rest/search/search#about-search) using the last update time for review requests and creation time for other searches. It deduplicates overlapping IDs. Counts are estimates when results change during paging. Partial results and rate limits are flagged. Refine the query or try again after the limit resets.
+
+## Browse the PR tree
+
+The first visit opens **Description.md** when the author supplied a description. Otherwise the first changed file opens. The tree remembers your last selection per worktree and PR. Source positions are tied to the PR head. The three PR entries live only in the viewer. A file named `Description.md` in the repository still appears under Changes.
+
+Move with `j/k` or the arrows. Press `Enter` to focus a page and `Tab` to return to the tree.
+
+- **Description.md** uses Explorer’s Markdown renderer. Press `m` for source, `V` to select lines and `y` to copy. `yy` copies the entire description in rendered mode or the current line in source. `C` quotes the description privately.
+- **Discussion** groups replies with their threads and shows author and time in UTC when available. Use `j/k` to choose an item, `Ctrl+D/U` to scroll and `Enter` to jump from an inline comment to the patch. `t` opens the discussion overlay from the diff. Click an inline preview to read the full message. The file badge counts distinct unresolved threads when GitHub supplies resolution data.
+- **Commits** loads on first visit and shows the newest available commit first. Select one and press `Enter` to inspect its read-only diff. Use `n/p` for files and `Esc` for the list. Stargate flags partial history when the PR exceeds [GitHub’s 250-commit limit](https://docs.github.com/en/rest/pulls/pulls#list-commits-on-a-pull-request).
+- **Changes** shows the complete PR diff. Press `n` from the top section to jump to the first changed file. `u` focuses the tree on unseen files. Inline comments appear only on matching lines in the full PR patch.
+
+## Review and refresh
+
+- **c** in the discussion quotes just that item and its matching source line when available. Add your own private note. Use **Shift+C** in the PR diff for a private note. **R** then **P** previews the handoff to OpenCode. Marking a file viewed or resolving a local note stays private.
 - **r** keeps the last patch visible while reloading GitHub. Checks and discussion load separately from the diff. **gs** shows the base and head, CI and review summary and any unavailable data. The viewer uses GitHub patches, never checks out a PR and leaves local edits out of the diff. Missing or incomplete patches stay unavailable. Skipped or neutral checks alone do not count as a CI pass. PRs above 3,000 files or the 12 MiB response budget can’t be loaded.
 
 Stargate queries the GitHub API only after you choose GitHub. It uses `GH_TOKEN`, `GITHUB_TOKEN` or your existing GitHub CLI login, in that order. Public repos work without signing in. Thread resolution requires an authenticated query and may be unavailable. The plugin stores private notes per worktree, repository and PR. Before sending from the PR, Stargate checks the revision and reloads quoted discussion. Changed or removed quotes block delivery. Use `x` to keep an outdated note as a draft, then refresh and select the updated discussion. If the branch or commit differs from your checkout, or the PR comes from a fork, it asks the agent for analysis only. This is a prompt instruction. Your agent retains its configured permissions.
 
+## Submit a GitHub review
+
+The development build adds public reviews. In npm 0.0.1 GitHub access is read-only. To publish from this checkout, sign in with `gh auth login` or supply a token with **Pull requests** write access to the target repository. Stargate uses the credentials described above. Restart OpenCode after changing its environment.
+
+1. In the PR patch press **c** on a line. Use **V** and move before **c** for up to 100 lines on one side of one hunk. A comment on a deleted line targets the old side. A file-level **c** from the tree puts the filename and note in the Markdown summary, so all feedback can go in one [GitHub review](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request).
+2. Write Markdown. **Enter** inserts a newline. **F2** saves locally, **Esc** keeps nonempty text, and **Ctrl+X** cancels the edit. **F1** shows help while typing. A diamond marks files with drafts. Drafts survive restarts in the private review store for this worktree, repository and PR.
+3. Press **S**, then choose **c** Comment, **a** Approve or **r** Request changes. Each opens a preview. If text is required, write it and press **F2** to continue, or **Esc** to save for later. Request changes leaves the PR open. Choose Comment on your own PR or a draft PR.
+4. Check the account, PR, commit and text. Only **Ctrl+Enter** or typing **:publish** and pressing Enter from this preview posts a review. **Esc** takes you back. Private agent notes and code excerpts stay out of the submission.
+5. On success, **y** copies the review URL and **Enter** refreshes the PR. Sending a review never merges or closes it. Use **a** in Discussion for replies and thread actions.
+
+To revise a draft, open **S** and use **j/k** to select it, **Enter** to visit its location, **e** to edit or **x** then **y** to remove. **b** edits the optional summary. **P** repeats the last preview choice, which defaults to Comment when you reopen **S**.
+
+### If something changes
+
+- A different account, remote or PR revision blocks submission. Outside the review, refresh with **r**. Review the new diff, then press **S** and **u** to validate your draft against the new revision. If the lines or adjacent context moved, remove the affected draft and select the lines again.
+- An explicit rejection keeps the drafts editable. If delivery is unknown, check the PR on GitHub before proceeding. Type `:posted` in **S** to clear a review you found there, or `:unsent` to keep a confirmed unsent draft for another preview. Stargate never retries a submission automatically.
+- The local limits are 6,000 characters per entry, 100 inline comments per submission and 60,000 characters in the combined summary. GitHub can impose additional limits.
+
 ## Verify GitHub feedback locally
 
-1. Use **Alt+G**, then **t**. Choose a comment, press **c**, add your instruction and save with **F2**. Repeat for other comments. Use **R** then **P** to check the message. In the summary press **Ctrl+Enter** to send.
+1. Use **Alt+G**, then **t** or the **Discussion** page. Choose comments with **j/k** and press **Space** on each to include it in a private agent request. Press **Space** again to deselect. For custom instructions use **C** and save with **F2**. **R** then **P** previews the private handoff. Return to the summary and press **Ctrl+Enter** or type `:submit` and press Enter.
 2. On a matching branch and commit, Stargate takes a private checkpoint of the current files, including uncommitted edits. **Alt+R** waits for the entire prompt to finish and opens **Local fixes**. The diff includes every net change since sending, including commits and any edits made by other tools. It works before you push and without contacting GitHub. **Alt+G** still shows the published version.
 3. Check the original comment, agent response and patch together. Use **z** to resolve the private thread or **c** to follow up. Local fixes includes analysis replies in the same thread. If you press **z** on an earlier comment, check the newest reply before pressing **z** again. Each follow-up starts a fresh checkpoint. Use **R** to inspect all threads, including ones with no changed file. Resolving a thread here leaves GitHub unchanged.
 4. **d** then **f** returns to the PR fixes when a checkpoint is available. **d** then **All** shows your whole branch with its independent notes. Once all local threads are resolved, **Alt+R** returns to your last local source or All. The ordinary **Since last review** source keeps its own checkpoint.
 
 Analysis-only requests leave the local checkpoint alone. The same snapshot limits apply as for local reviews. If you explicitly send without a checkpoint, there is no exact local diff for that round. A changed remote or rewritten history can prevent automatic verification.
+
+## Reply to a conversation
+
+In the development build, choose a comment in **Discussion** or **t** and press **a**. Each action has its own preview. Check the PR, account, original comment and exact outgoing text. Only **Ctrl+Enter** or typing `:publish` and pressing Enter on that preview sends the action to GitHub.
+
+| Key   | Action                                                                                                                                                                                                                 |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **r** | Write or edit a reply. **F2** saves and previews. **Esc** saves nonempty text locally. **Ctrl+X** cancels editing.                                                                                                     |
+| **p** | Preview a saved reply. **x** then **y** discards it locally.                                                                                                                                                           |
+| **+** | Choose a [reaction](https://docs.github.com/en/rest/reactions/reactions) by number for an inline or general comment.                                                                                                   |
+| **z** | Preview [resolving or reopening](https://docs.github.com/en/graphql/reference/pulls#resolvereviewthread) the selected GitHub thread when its status is available. This is independent of private **z** in Local fixes. |
+
+[Inline replies](https://docs.github.com/en/rest/pulls/comments#create-a-reply-for-a-review-comment) stay in the original thread. A reply to a general comment or review summary creates a [PR comment](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment) mentioning the author. Reactions target the individual comment.
+
+### Agent proposals
+
+For a matching checkout, Stargate asks OpenCode to test and commit scoped fixes locally and propose a separate reply per addressed comment. When the entire turn finishes, Stargate checks the cited hashes against up to 256 new commits since the local checkpoint. **◆ Reply** marks saved drafts. Open **a** to read the proposal and **r** to edit. Check the patch with **Alt+R** and the latest test report with **R** then **T**. The agent can make mistakes. Check its claims and remove any private details before publishing.
+
+Stargate never pushes. After you push the fixes, refresh **Alt+G** with **r**. A proposed reply can be published only if GitHub lists every cited commit on this PR. After a squash, rebase or incomplete commit listing, discard a stale draft and write a fresh reply. Missing checkpoints, unverified commits, incomplete responses and analysis-only requests produce no new proposal. You can always draft a reply yourself.
+
+If the account, PR or comment changes during confirmation, refresh and review again. If delivery is uncertain, check GitHub before using `:posted` or `:unsent` in the conversation menu. Both commands update only the local record. Posting a reply and changing thread status always require separate confirmations.
 
 See [leaving feedback](feedback.md#leave-feedback) for range selection, draft notes and sending to an agent.

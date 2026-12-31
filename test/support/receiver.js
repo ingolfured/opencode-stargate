@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs"
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import plugin from "../consumer/node_modules/opencode-stargate/dist/tui.js"
 
@@ -18,6 +18,64 @@ export default {
         while (data.hold === path && !existsSync(join(process.env.HOME, "release"))) {
           init.signal.throwIfAborted()
           await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        if (path === "search/issues" && data.pulls) {
+          const u = new URL(url)
+          appendFileSync(join(process.env.HOME, "queries"), u.searchParams.get("q") + "\n")
+          const start = (Number(u.searchParams.get("page")) - 1) * 100
+          const items = data.pulls.slice(start, start + 100).map((p) => ({
+            ...p,
+            repository_url: "https://api.github.com/repos/acme/relay",
+            pull_request: {},
+          }))
+          return Response.json({
+            items,
+            total_count: data.total ?? data.pulls.length,
+            incomplete_results: false,
+          })
+        }
+        if (init.method === "POST" && /^pulls\/\d+\/reviews$/.test(path)) {
+          const body = JSON.parse(init.body)
+          appendFileSync(join(process.env.HOME, "published"), JSON.stringify({ path, body }) + "\n")
+          if (data.lost) throw Error("connection lost")
+          if (data.reject) return new Response(null, { status: data.reject })
+          return Response.json({
+            id: 177,
+            user: data.user,
+            commit_id: body.commit_id,
+            state: { COMMENT: "COMMENTED", APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED" }[
+              body.event
+            ],
+          })
+        }
+        if (
+          init.method === "POST" &&
+          (path !== "graphql" || JSON.parse(init.body).query.startsWith("mutation"))
+        ) {
+          const body = JSON.parse(init.body)
+          appendFileSync(join(process.env.HOME, "actions"), JSON.stringify({ path, body }) + "\n")
+          if (data.lost) throw Error("connection lost")
+          if (data.reject) return new Response(null, { status: data.reject })
+          const pr = path.split("/")[1]
+          const result = { id: 99, node_id: "posted", user: data.user, ...body }
+          if (path === "graphql") {
+            const op = body.query.includes("unresolveReviewThread")
+              ? "unresolveReviewThread"
+              : "resolveReviewThread"
+            const thread = data.graphql.data.repository.pullRequest.reviewThreads.nodes.find(
+              (t) => t.id === body.variables.id,
+            )
+            thread.isResolved = op === "resolveReviewThread"
+            writeFileSync(github, JSON.stringify(data))
+            return Response.json({ data: { [op]: { thread } } })
+          }
+          if (path.endsWith("/replies")) {
+            const comments = data["pulls/" + pr + "/comments"]
+            result.in_reply_to_id = Number(path.split("/")[3])
+            comments.push({ ...comments.find((c) => c.id === result.in_reply_to_id), ...result })
+          } else if (path.endsWith("/comments")) data[path].push(result)
+          writeFileSync(github, JSON.stringify(data))
+          return Response.json(result)
         }
         return path in data ? Response.json(data[path]) : new Response(null, { status: 404 })
       }
@@ -91,7 +149,7 @@ export default {
           join(process.env.HOME, "outbox"),
           JSON.stringify({ ...request, id, active: ctx.ui.router.current().sessionID }) + "\n",
         )
-        if (++count === 1 && !request.delivery) throw Error("Simulated rejection")
+        if (++count === 1 && !request.delivery && !turn().accept) throw Error("Simulated rejection")
         return { sessionID: request.sessionID, id }
       },
     }

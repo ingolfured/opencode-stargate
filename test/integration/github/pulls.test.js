@@ -5,13 +5,20 @@ import { writeFile, readdir } from "node:fs/promises"
 import { tempDirectory } from "../../support/temp.js"
 import { feature, git } from "../../support/review.js"
 import { responses } from "../../support/github.js"
-import { github, openPulls, verifyPull } from "../../../dist/github/pulls.js"
+import { catalog } from "../../../dist/github/search.js"
+import { github, verifyPull, pullCommits, commitFiles } from "../../../dist/github/pulls.js"
 import { repository, detail, nativePatches, compare } from "../../../dist/git/comparison.js"
 import { emptyBook, reviewID, newNote, saveNote, noteFiles } from "../../../dist/review/feedback.js"
 import { identity, writeBook, loadBook, checkpoint, verifyFixes } from "../../../dist/review/store.js"
+import { blankDraft, prepareReview } from "../../../dist/review/publication.js"
 import { sendReview, validateNotes, settle } from "../../../dist/review/send.js"
 
 const signal = new AbortController().signal
+async function openPulls(repo, signal) {
+  const list = catalog()
+  await list.load(repo, "is:open", signal, () => {})
+  return list.view()
+}
 async function setup(t, auth = true) {
   const root = await tempDirectory(t)
   await feature(root)
@@ -56,12 +63,22 @@ async function setup(t, auth = true) {
       assert.doesNotMatch(query, /mutation/)
       assert.equal(variables.name, "relay")
     } else {
-      assert.match(u.pathname, /^\/repos\/acme\/relay\//)
+      assert.match(u.pathname, /^\/(?:repos\/acme\/relay\/|search\/issues$|user$)/)
       assert.equal(opts.method, undefined)
     }
     calls.push(path + u.search)
-    const result = data[path]
+    const result = data[path] ?? (path === "search/issues" && data.pulls)
     if (typeof result === "function") return result(u, opts.signal)
+    if (path === "search/issues" && Array.isArray(result))
+      return Response.json({
+        items: result.map((p) => ({
+          ...p,
+          repository_url: "https://api.github.com/repos/acme/relay",
+          pull_request: {},
+        })),
+        total_count: result.length,
+        incomplete_results: false,
+      })
     return result ? Response.json(result) : new Response(null, { status: 403 })
   })
   return { root, repo, data, calls }
@@ -135,6 +152,9 @@ test("public PR, partial status, missing resolution and no hidden authentication
   assert.equal(s.pull.approvals, "Review unknown")
   assert.equal(s.pull.ci, "unknown")
   assert.ok(!calls.includes("graphql"))
+  const reads = calls.length
+  await assert.rejects(prepareReview(s, blankDraft(s.pull), "APPROVE", signal), /Sign in with gh/)
+  assert.equal(calls.length, reads)
 })
 test("PR lookup fails closed for ambiguity, missing access, rate limit, bad response and cancellation", async (t) => {
   const { repo, data, calls } = await setup(t)
@@ -441,4 +461,141 @@ test("a verified comparison is reused across files but never across revisions", 
   assert.equal((await comparisons()(s, f, old, signal)).delta, undefined)
   assert.equal((await load(s, f, { ...old, head: "bad" }, signal)).delta, undefined)
   assert.equal((await load(s, f, { ...old, head: "a".repeat(40) }, signal)).delta, undefined)
+})
+
+test("bounded PR loads cross GitHub search windows without losing equal timestamps", async (t) => {
+  const { repo, data, calls } = await setup(t)
+  const rows = Array.from({ length: 12037 }, (_, i) => ({
+    title: "Fix " + i,
+    user: { login: "sam" },
+    number: 12037 - i,
+    created_at: new Date(Date.UTC(2026, 0, 1) - Math.floor(i / 3) * 1000).toISOString().replace(".000Z", "Z"),
+    repository_url: "https://api.github.com/repos/acme/relay",
+    pull_request: { merged_at: "2026-02-01" },
+    state: "closed",
+  }))
+  data["search/issues"] = (u) => {
+    const q = u.searchParams.get("q"),
+      p = Number(u.searchParams.get("page"))
+    assert.match(q, /^repo:acme\/relay is:pr is:merged author:sam/)
+    assert.equal(u.searchParams.get("sort"), "created")
+    assert.ok(p > 0 && p <= 10)
+    const end = q.split("created:<=")[1]
+    const offset = end ? rows.findIndex((row) => row.created_at <= end) : 0
+    return Response.json({
+      items: rows.slice(offset + (p - 1) * 100, offset + p * 100),
+      total_count: rows.length - offset,
+      incomplete_results: false,
+    })
+  }
+  const list = catalog()
+  const load = (more) => list.load(repo, "is:merged author:sam", signal, () => {}, more)
+  await load(false)
+  assert.equal(calls.length, 1)
+  assert.equal(list.view().remaining, 11937)
+  assert.equal(list.view().next, 900)
+  await load(true)
+  assert.equal(list.view().items.length, 1000)
+  assert.equal(list.view().next, 1000)
+  for (let i = 0; i < 14 && list.view().next; i++) {
+    const old = calls.length
+    await load(true)
+    assert.ok(calls.length - old <= 10)
+  }
+  const view = list.view()
+  assert.equal(view.remaining, 0)
+  assert.equal(view.next, 0)
+  assert.equal(view.partial, false)
+  assert.deepEqual(
+    view.items.map((s) => Number(s.slice(1).split(" ")[0])),
+    rows.map((p) => p.number),
+  )
+})
+test("review requests use the signed-in reviewer and page by update time, even past 1,000 PRs", async (t) => {
+  const { repo, data } = await setup(t)
+  const rows = Array.from({ length: 1003 }, (_, i) => ({
+    number: i + 1,
+    title: "Update " + i,
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: new Date(Date.UTC(2026, 0, 1) - i * 1000).toISOString().replace(".000Z", "Z"),
+    repository_url: "https://api.github.com/repos/acme/relay",
+    pull_request: {},
+    state: "open",
+  }))
+  data["search/issues"] = (u) => {
+    const query = u.searchParams.get("q")
+    assert.equal(u.searchParams.get("sort"), "updated")
+    assert.equal(u.searchParams.get("order"), "desc")
+    const older = query.includes("updated:<=")
+    assert.equal(
+      query,
+      "repo:acme/relay is:pr is:open user-review-requested:reviewer" +
+        (older ? " updated:<=" + rows[999].updated_at : ""),
+    )
+    const offset = older ? 999 : 0
+    const start = offset + (Number(u.searchParams.get("page")) - 1) * 100
+    return Response.json({ items: rows.slice(start, start + 100), total_count: rows.length - offset })
+  }
+  const list = catalog()
+  for (const more of [false, true, true])
+    await list.load(repo, "is:open user-review-requested:@me", signal, () => {}, more)
+  assert.equal(list.view().remaining, 0)
+  assert.deepEqual(
+    list.view().items.map((row) => Number(row.split(" ")[0].slice(1))),
+    rows.map((row) => row.number),
+  )
+})
+test("partial results, wrong repositories, failed filters and anonymous account filters are explicit", async (t) => {
+  const { repo, data } = await setup(t, false)
+  const request = (query = "is:open") => catalog().load(repo, query, signal, () => {})
+  await assert.rejects(request("author:@me"), /Sign in/)
+  await assert.rejects(request("user-review-requested:@me"), /Sign in/)
+  data["search/issues"] = () => new Response(null, { status: 422 })
+  await assert.rejects(request(), /filters/)
+  data["search/issues"] = {
+    total_count: 13,
+    items: [{ number: 2, pull_request: {}, repository_url: "https://api.github.com/repos/other/project" }],
+  }
+  await assert.rejects(request(), /Unexpected GitHub/)
+  data["search/issues"] = { total_count: 1, incomplete_results: true, items: [] }
+  const list = catalog()
+  await list.load(repo, "", signal, () => {})
+  assert.equal(list.view().partial, true)
+  assert.equal(list.view().remaining, 1)
+})
+
+test("PR history verifies immutable revisions, keeps sensitive patches hidden and rejects a changed PR", async (t) => {
+  const { repo, data, calls } = await setup(t)
+  const { pull } = await github(repo, 42, signal)
+  const sha = "2".repeat(40)
+  assert.ok(!calls.some((c) => c.startsWith("pulls/42/commits")))
+  data["pulls/42/commits"] = [
+    { sha, commit: { message: "First\r\n\nBody", author: { name: "A Developer" } } },
+    { sha: pull.head, author: { login: "sam" }, commit: { message: "Last" } },
+  ]
+  const list = await pullCommits(pull, signal)
+  assert.deepEqual(
+    list.map((c) => [c.by, c.message]),
+    [
+      ["sam", "Last"],
+      ["A Developer", "First\n\nBody"],
+    ],
+  )
+  data["commits/" + sha] = (u) =>
+    u.searchParams.get("page") === "1"
+      ? Response.json(
+          { sha, files: [data["pulls/42/files"][0]] },
+          { headers: { link: '<https://other.invalid/>; rel="next"' } },
+        )
+      : Response.json({ sha, files: [{ filename: ".env", patch: "SECRET" }] })
+  const files = await commitFiles(pull, sha, signal)
+  assert.equal(files.length, 2)
+  assert.equal(files[1].patch, undefined)
+  await assert.rejects(commitFiles(pull, "../bad", signal), /Invalid commit/)
+  data["commits/" + sha] = { sha: pull.head, files: [] }
+  await assert.rejects(commitFiles(pull, sha, signal), /Invalid commit/)
+  data["pulls/42/commits"][0].sha = "bad"
+  await assert.rejects(pullCommits(pull, signal), /Invalid commit/)
+  data["pulls/42"].head.sha = sha
+  await assert.rejects(pullCommits(pull, signal), /PR changed/)
 })

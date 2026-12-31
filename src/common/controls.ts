@@ -1,4 +1,4 @@
-import type { KeyEvent } from "@opentui/core"
+import type { KeyEvent, TextareaRenderable } from "@opentui/core"
 import { clamp, type Point, word } from "./files.js"
 import type { Pane } from "./help.js"
 
@@ -15,6 +15,20 @@ export function character(e: Stroke) {
   return e.sequence && e.sequence >= " " && e.sequence !== "\x7f" && Array.from(e.sequence).length === 1
     ? e.sequence
     : ""
+}
+
+// OpenCode suspends the textarea's built-in editing shortcuts while it owns
+// input. Our panel consumes these events first. Delegate unhandled keys to
+// the widget for this event only, preserving the host's capture settings.
+export function editText(input: TextareaRenderable | undefined, key: KeyEvent) {
+  if (!input || input.handleKeyPress(key) || !input.traits.suspend) return
+  const traits = input.traits
+  input.traits = { ...traits, suspend: false }
+  try {
+    input.handleKeyPress(key)
+  } finally {
+    input.traits = traits
+  }
 }
 
 export function nextPane(current: Pane, back = false) {

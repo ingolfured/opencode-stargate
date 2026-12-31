@@ -22,7 +22,7 @@ const common: Hint[] = [
   ["Ctrl+Shift+F / :grep", "Search file contents"],
   ["r", "Refresh files and fetch Git"],
   ["Alt+R", "Switch to Review"],
-  ["Alt+G", "Read the current GitHub PR"],
+  ["Alt+G", "Open the current PR or pick one"],
   ["? / F1", "Show or hide shortcuts"],
 ]
 const keys: Record<Pane | Picker | "visual" | "markdown", Hint[]> = {

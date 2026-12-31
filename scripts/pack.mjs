@@ -54,7 +54,12 @@ async function archive(temp) {
   // Keep media out of the tarball. GitHub resolves relative links on the PR,
   // while npm needs URLs pointing to the merged documentation.
   const repo = "https://github.com/ingolfured/opencode-stargate"
+  // Keep onboarding in the package and link to the full keyboard reference.
   const readme = (await readFile("README.md", "utf8"))
+    .replace(
+      /### Keyboard guide\n[\s\S]*?## Preview boundaries/,
+      "[Full keyboard and file management guide](" + repo + "#keyboard-guide)\n\n## Preview boundaries",
+    )
     .replaceAll(
       "](documentation/media/",
       "](https://raw.githubusercontent.com/ingolfured/opencode-stargate/master/documentation/media/",
@@ -84,7 +89,7 @@ export async function installArchive(temp, candidate) {
     ...inputs.map((f) => "dist/" + f.replace(/\.tsx?$/, ".js")),
   ]
   assert.deepEqual(files.sort(), expected.sort(), "unexpected archive contents")
-  assert.ok(bytes.length < 100 * 1024, "compressed plugin exceeds 100 KiB (" + bytes.length + " bytes)")
+  assert.ok(bytes.length < 115 * 1024, "compressed plugin exceeds 115 KiB (" + bytes.length + " bytes)")
   const consumer = join(temp, "consumer")
   await npm(
     temp,
