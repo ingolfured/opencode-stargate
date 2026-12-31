@@ -67,7 +67,8 @@ export type Note = {
   analysis?: boolean
   followup?: string
 }
-export type Mark = { stamp: string; skip?: string }
+export type Baseline = { head: string; base: string; blob?: string; local?: string }
+export type Mark = { stamp: string; skip?: string; baseline?: Baseline }
 export type Attempt = {
   fixes?: PullRef
   analysis?: boolean

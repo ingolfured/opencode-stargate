@@ -50,16 +50,17 @@ Press **Alt+R** or type **/sgr** at an empty OpenCode prompt on Home or in a loc
 
 Stargate falls back to the remote’s default branch when `origin/master` is missing. If neither is known, press `B` to choose a base. Your choice is saved per worktree. OpenCode supplies the branch list, ordinary patches and last-turn changes through the same APIs as `/diff`. Stargate uses Git for the combined file list, staged changes, rename detection and missing patches.
 
-| Keys                 | Action                                                                                         |
-| -------------------- | ---------------------------------------------------------------------------------------------- |
-| `Enter` / `Tab`      | Switch between the tree and the patch                                                          |
-| `n` / `p`, `]` / `[` | Jump to the next or previous file or change within a file                                      |
-| `Ctrl+P` or `/`      | Search changed files                                                                           |
-| `f`, `v`             | Toggle file and patch, or switch unified and split layout when space allows                    |
-| `d`, `B`             | Choose All, Committed, Uncommitted, Staged, Last turn or Since last review, or change the base |
-| `gs`, `r`            | Inspect upstream and base counts, or refresh and fetch                                         |
-| `?`, `Alt+E`         | Show shortcuts or switch to Explorer                                                           |
-| `Esc`, `Alt+R`       | Dismiss a menu or leave Review                                                                 |
+| Keys                 | Action                                                                                                                       |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `Enter` / `Tab`      | Switch between the tree and the patch                                                                                        |
+| `n` / `p`, `]` / `[` | Jump to the next or previous file or change within a file                                                                    |
+| `Ctrl+P` or `/`      | Search changed files                                                                                                         |
+| `f`, `v`             | Toggle file and patch, or switch unified and split layout when space allows                                                  |
+| `d`, `B`             | Choose All, Committed, Uncommitted, Staged, Last turn or Since last review, or change the base                               |
+| `u`                  | Show only remaining files, comparing each with its last viewed version where available. Press again for the full comparison. |
+| `gs`, `r`            | Inspect upstream and base counts, or refresh and fetch                                                                       |
+| `?`, `Alt+E`         | Show shortcuts or switch to Explorer                                                                                         |
+| `Esc`, `Alt+R`       | Dismiss a menu or leave Review                                                                                               |
 
 Review limits comparisons to 10,000 changed paths. Very long lines and patches over 256 KiB or 3,000 changed lines get a size notice. Press `f` for a bounded file preview where available. Binary files, symbolic links, submodules and common credential filenames such as `.env` show metadata only.
 

@@ -442,3 +442,15 @@ export async function github(
     staged: 0,
   }
 }
+
+// Compare only immutable revisions. A three-dot comparison after a rebase
+// would show changes from a different ancestor, so fall back to the PR.
+export async function revisionFiles(p: Pull, previous: string, signal: AbortSignal) {
+  if (!/^[a-f0-9]{40}$/.test(previous) || previous === p.head) return []
+  const { read } = await api(p.slug, signal)
+  const { value } = await read<{ status: string; merge_base_commit: { sha: string }; files: File[] }>(
+    "/compare/" + previous + "..." + p.head + "?per_page=1",
+  )
+  if (value.status !== "ahead" || value.merge_base_commit.sha !== previous) return []
+  return pullFiles(value.files)
+}
