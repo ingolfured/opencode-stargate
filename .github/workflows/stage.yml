@@ -1,0 +1,48 @@
+name: Stage a preview for npm approval
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact version from master to stage on npm under next
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stargate-npm-stage
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'ingolfured/opencode-stargate' && github.ref == 'refs/heads/master' && inputs.version != ''
+    uses: ./.github/workflows/ci.yml
+    with:
+      candidate: ${{ inputs.version }}
+
+  stage:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: npm-stage
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.x"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-candidate
+      - name: Verify the tested archive and request npm approval
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          file="opencode-stargate-$VERSION.tgz"
+          sha256sum --check "$file.sha256"
+          npm stage publish "./$file" --access public --tag next --ignore-scripts

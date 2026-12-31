@@ -19,4 +19,4 @@ Stargate queries the GitHub API only after you choose GitHub. It uses `GH_TOKEN`
 
 Analysis-only requests leave the local checkpoint alone. The same snapshot limits apply as for local reviews. If you explicitly send without a checkpoint, there is no exact local diff for that round. A changed remote or rewritten history can prevent automatic verification.
 
-See [leaving feedback](../README.md#leave-feedback) for range selection, draft notes and sending to an agent.
+See [leaving feedback](feedback.md#leave-feedback) for range selection, draft notes and sending to an agent.

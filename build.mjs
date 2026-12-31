@@ -1,3 +1,4 @@
+import { transform } from "esbuild"
 import { transformFileAsync } from "@babel/core"
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
@@ -13,7 +14,15 @@ for (const name of await files("src", /\.tsx?$/)) {
     configFile: false,
     presets: [["solid", { moduleName: "@opentui/solid", generate: "universal" }], "@babel/preset-typescript"],
   })
-  output.set(name.replace(/\.tsx?$/, ".js"), code + "\n")
+  // Measure statements in the original compiled modules. Package and
+  // exercise the compact output in the offline install and terminal tests.
+  const js = process.argv.includes("--coverage")
+    ? code
+    : (await transform(code, { minify: true, charset: "utf8", format: "esm", target: "es2023" })).code
+        // OpenCode discovers runtime dependencies from spaced imports.
+        .replace(/(?<=^|;)import\{([^}]+)\}from("[^"]+");/g, "import { $1 } from $2;\n")
+        .replace(/(?<=^|;)import("[^"]+");/gm, "import {} from $1;\n")
+  output.set(name.replace(/\.tsx?$/, ".js"), js + "\n")
 }
 await mkdir("dist", { recursive: true })
 for (const [name, code] of output) {

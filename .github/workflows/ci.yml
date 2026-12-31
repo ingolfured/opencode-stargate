@@ -4,28 +4,39 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      candidate:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: stargate-${{ github.workflow }}-${{ github.ref }}
+  group: stargate-checks-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    name: Linux / Node ${{ matrix.node }}
+    name: Linux / Node ${{ matrix.node }} / OpenCode ${{ matrix.host }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        node: ["26.4.0", "26.x"]
+        include:
+          - node: "26.4.0"
+            host: "2.6.7"
+            digest: "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217"
+          - node: "26.x"
+            host: "2.7.0"
+            digest: "da3079ad0a80fa2c4c751ac5a14e1d6f7877f2529cbc417a039fe563e7171c60"
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
@@ -39,18 +50,30 @@ jobs:
       - name: Audit locked dependencies
         if: matrix.node == '26.x'
         run: npm audit --audit-level=high
-      - name: Verify and install the OpenCode test binary
+      - name: Pack a fresh candidate and verify the checksum
+        env:
+          RELEASE_VERSION: ${{ inputs.candidate }}
+        run: |
+          node scripts/pack.mjs --save
+          file="opencode-stargate-$(node -p 'require("./package.json").version').tgz"
+          (cd artifacts && sha256sum --check "$file.sha256")
+          echo "STARGATE_ARCHIVE=$PWD/artifacts/$file" >> "$GITHUB_ENV"
+      - name: Rehearse npm staging offline
         if: matrix.node == '26.x'
+        run: npm stage publish "$STARGATE_ARCHIVE" --access public --tag next --dry-run --offline --ignore-scripts --registry=http://127.0.0.1:1/
+      - name: Verify and install the OpenCode test binary
         shell: bash
+        env:
+          HOST_VERSION: ${{ matrix.host }}
+          HOST_SHA256: ${{ matrix.digest }}
         run: |
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 https://github.com/anomalyco/opencode/releases/download/v2.6.7/opencode-linux-x64.tar.gz -o opencode.tar.gz
-          echo "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217  opencode.tar.gz" | sha256sum --check
+          curl -fsSL --retry 3 "https://github.com/anomalyco/opencode/releases/download/v$HOST_VERSION/opencode-linux-x64.tar.gz" -o opencode.tar.gz
+          echo "$HOST_SHA256  opencode.tar.gz" | sha256sum --check
           mkdir -p stargate-bin
           tar -xzf opencode.tar.gz -C stargate-bin opencode
           echo "$RUNNER_TEMP/stargate-bin" >> "$GITHUB_PATH"
-      - name: Exercise the packaged plugin in real terminals
-        if: matrix.node == '26.x'
+      - name: Install from a loopback registry and exercise the candidate in real terminals
         run: npm run test:e2e
       - name: Check review performance on manual runs
         if: github.event_name == 'workflow_dispatch' && matrix.node == '26.x'
@@ -58,3 +81,13 @@ jobs:
       - name: Exercise a 100,000-file directory on manual runs
         if: github.event_name == 'workflow_dispatch' && matrix.node == '26.x'
         run: npm run test:large
+      - name: Pass the tested candidate to the manual staging job
+        if: inputs.candidate != '' && matrix.node == '26.x'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-candidate
+          path: |
+            ${{ env.STARGATE_ARCHIVE }}
+            ${{ env.STARGATE_ARCHIVE }}.sha256
+          if-no-files-found: error
+          retention-days: 3

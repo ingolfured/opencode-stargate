@@ -1,3 +1,4 @@
+import { symbolPeek } from "../common/peek.js"
 import { syntaxRules, withFallback } from "../common/syntax.js"
 import {
   getTreeSitterClient,
@@ -32,7 +33,9 @@ import {
 } from "solid-js"
 import { basename, dirname, relative, resolve } from "node:path"
 import {
+  inside,
   folderHint,
+  toolMissing,
   extension,
   language,
   readSource,
@@ -69,6 +72,8 @@ import {
   type Batch,
 } from "./manage.js"
 import { hasThumbnail, previewImages, type Thumbnail } from "./thumbnail.js"
+import { history } from "./organize.js"
+import { places } from "./places.js"
 import { treeState, type Nav } from "./tree.js"
 import {
   type Props,
@@ -144,6 +149,7 @@ export function Workspace({
   const id = sessionID ?? "home:" + base
   const [state, save] = ctx.storage.store("explorer-v1", { initial: { projects: {} as Record<string, Nav> } })
   const saved = untrack(() => state.projects[base])
+  const overlays: (() => boolean)[] = []
   const [mode, focus] = createSignal<Pane>("tree")
   const [msg, say] = createSignal("")
   let messageTimer: ReturnType<typeof setTimeout>
@@ -154,6 +160,8 @@ export function Workspace({
   }
   const tree = treeState(base, saved, notice)
   const [rows, height] = createSignal(Math.max(1, ctx.renderer.height - 4))
+  const peek = symbolPeek(ctx, () => rows() + 3)
+  overlays.push(peek.active)
   const [treeRows, treeHeight] = createSignal(20)
   const visibleRows = createMemo(() => tree.rows().slice(tree.offset(), tree.offset() + treeRows()))
   const [hintsByPath, setHints] = createSignal(new Map<string, "empty" | "filtered">())
@@ -222,7 +230,25 @@ export function Workspace({
   const [help, explain] = createSignal(false)
   const [page, turn] = createSignal(0)
   const [marks, setMarks] = createSignal(new Set<string>(), { equals: false })
+  const origins = new Map<string, string>()
+  function clearMarked() {
+    origins.clear()
+    setMarks(new Set<string>())
+  }
   const [staged, stage] = createSignal<Transfer>()
+  const visits = history()
+  const tools = places(ctx, {
+    base,
+    root: tree.root,
+    rows,
+    notice,
+    jump: (dir) => void changeRoot(dir),
+    toggle: toggleMark,
+    marks,
+    stage,
+    perform,
+  })
+  overlays.push(tools.active)
   const [dialog, modal] = createSignal<Batch & { action: Action; dir: string }>()
   const [name, rename] = createSignal("")
   let undoRequested = false
@@ -577,9 +603,19 @@ export function Workspace({
       if (job === gitJob) gitJob = undefined
     })
   }
-  async function changeRoot(dir: string, up = false, show = false) {
-    setMarks(new Set<string>())
+  const here = () => ({
+    root: tree.root(),
+    selected: tree.current()?.path ?? "",
+    expanded: [...tree.expanded()],
+  })
+  function travel(by: number) {
+    const to = visits.go(here(), by)
+    if (to) void changeRoot(to.root, false, false, to)
+    else notice("No more history")
+  }
+  async function changeRoot(dir: string, up = false, show = false, restore?: ReturnType<typeof here>) {
     const previous = tree.root()
+    if (!restore && dir !== previous) visits.visit(here())
     steps++
     recentSyntax = undefined
     stopRead()
@@ -588,7 +624,11 @@ export function Workspace({
     fail("")
     select(undefined)
     focus("tree")
-    await tree.change(dir, show ? [previous] : [], up ? previous : "")
+    await tree.change(
+      dir,
+      restore?.expanded ?? (show ? [previous] : []),
+      restore?.selected ?? (up ? previous : ""),
+    )
     previewSelected({ immediate: true })
   }
   // Incoming events are local invalidations. Only entry and r fetch from a remote.
@@ -694,7 +734,10 @@ export function Workspace({
       return
     }
     const next = marks()
-    if (!next.delete(file)) next.add(file)
+    if (!next.delete(file)) {
+      next.add(file)
+      origins.set(file, tree.root())
+    } else origins.delete(file)
     setMarks(next)
     say("")
   }
@@ -716,6 +759,7 @@ export function Workspace({
       paths = targets(),
       dir = destination()
     say("")
+    const group = { root, paths, roots: new Map(origins) }
     if (key === "pp") {
       if (marks().size) return notice("Esc clears marks before pasting")
       const batch = staged()
@@ -742,12 +786,17 @@ export function Workspace({
       return
     }
     if (!paths.length && key !== "a" && key !== "A") return notice("Choose an item")
+    if (key === "Y") return tools.exportFiles(group)
+    if ((key === "dd" || key === "cw") && paths.some((path) => inside(path, root)))
+      return notice("Move outside the selected folder first")
     if (key === "yy" || key === "dd") {
-      stage({ action: key === "yy" ? "copy" : "move", root, paths })
-      setMarks(new Set<string>())
+      stage({ action: key === "yy" ? "copy" : "move", ...group })
+      clearMarked()
       return
     }
     if (key === "delete") {
+      if (paths.some((path) => !inside(root, path)))
+        return notice("Items outside this root · M Review marks before trashing")
       const undo: Receipt[] = []
       void perform(
         "Trashing",
@@ -766,12 +815,12 @@ export function Workspace({
       )
       return
     }
-    if (key === "cw" && paths.length !== 1) return notice("Rename one item at a time")
+    if (key === "cw" && paths.length > 1) return tools.rename(group)
     const actions: Record<string, Action> = { cw: "rename", a: "file", A: "folder" }
     const action = actions[key]
     if (!action) return
     rename(action === "rename" ? basename(paths[0]) : "")
-    modal({ root, paths, action, dir })
+    modal({ root: action === "rename" ? (origins.get(paths[0]) ?? root) : root, paths, action, dir })
   }
   async function perform(title: string, work: () => Promise<string | void>, success?: string) {
     doing(title + "…")
@@ -779,7 +828,7 @@ export function Workspace({
     try {
       const result = await work()
       if (stopped) return
-      setMarks(new Set<string>())
+      clearMarked()
       if (path() && path() === initial && !edit() && !mark()) {
         const previous = path()
         const missing = await version(previous).then(
@@ -903,6 +952,10 @@ export function Workspace({
         location() !== sessionDir
       )
         return
+      if (toolMissing("vim")) {
+        notice("Install Vim to edit · browsing still works")
+        return
+      }
       say("")
       // The tree can be on a folder while the reader still shows a file.
       if (tree.current()?.path !== s.path) void tree.reveal(s.path)
@@ -1130,6 +1183,29 @@ export function Workspace({
         } else if (item?.link) notice("Links are not supported")
         else if (staged()) notice("Esc cancels staging before selecting")
         break
+      case "b":
+        return tools.open("Places")
+      case "B":
+        return tools.bookmark(item?.folder && !item.link ? item.path : tree.root())
+      case "H":
+        return travel(-1)
+      case "L":
+        return travel(1)
+      case "M":
+        return marks().size ? tools.open("Selected") : notice("Space to mark items")
+      case "P":
+        if (staged() || marks().size) return notice("Esc clears selection before importing")
+        return tools.importFiles()
+      case "z":
+        if (
+          item &&
+          !item.folder &&
+          !item.link &&
+          /\.(zip|tar|tgz|tbz2|txz|tar\.(gz|bz2|xz))$/i.test(item.name)
+        )
+          return tools.browse(item.path)
+        return notice("Choose a ZIP or tar archive")
+      case "Y":
       case "yy":
       case "dd":
       case "pp":
@@ -1206,7 +1282,7 @@ export function Workspace({
     else if (mark()) select(undefined)
     else if (mode() === "prompt") setMode(marks().size ? "tree" : "reader")
     else if (marks().size) {
-      setMarks(new Set<string>())
+      clearMarked()
       say("")
     } else if (staged()) {
       stage(undefined)
@@ -1214,6 +1290,7 @@ export function Workspace({
     } else leave()
   }
   function pasteText(text: string) {
+    if (tools.active()) return
     if (dialog()) {
       rename((s) => (s + label(text)).slice(0, 255))
       return
@@ -1231,14 +1308,20 @@ export function Workspace({
       editor?.handlePaste(e)
       return
     }
-    if (!help()) pasteText(new TextDecoder().decode(e.bytes))
+    if (!help() && !peek.active()) pasteText(new TextDecoder().decode(e.bytes))
   }
   function onKey(e: KeyEvent) {
     if (!panel.focused || e.eventType === "release") return
     e.preventDefault()
     e.stopPropagation()
+    if (peek.active()) return void peek.key(keyName(e))
     if (edit()) {
       editor?.handleKeyPress(e)
+      return
+    }
+    if (tools.active()) {
+      if (!e.repeated || ["up", "down", "backspace"].includes(e.name))
+        tools.key(keyName(e), e.ctrl || e.meta ? "" : character(e))
       return
     }
     if (dialog()) {
@@ -1367,7 +1450,7 @@ export function Workspace({
     if (mode() === "prompt") {
       if (sending()) return
       if (key === "ctrl+u" && marks().size) {
-        setMarks(new Set<string>())
+        clearMarked()
         return
       }
       if (key === "return" && !e.shift) {
@@ -1410,6 +1493,22 @@ export function Workspace({
     )
       return
     clearTimeout(keyTimer)
+    if (sequence() === "g" && mode() === "reader" && !mark() && !rendered() && (key === "d" || key === "r")) {
+      seq("")
+      const file = src()
+      if (file)
+        peek.open(
+          {
+            root: tree.root(),
+            path: file.path,
+            ...point(),
+            text: file.lines[point().row],
+            hidden: tree.hidden(),
+          },
+          key === "d",
+        )
+      return
+    }
     const binding = command(sequence(), key, mode(), !!mark())
     if (binding.pending !== undefined) {
       seq(binding.pending)
@@ -1421,6 +1520,8 @@ export function Workspace({
       void openExternally()
       return
     }
+    if (mode() === "tree" && (busy() || e.repeated) && ["Y", "P", "z", "B", "b", "H", "L", "M"].includes(key))
+      return
     if (mode() === "tree") browse(binding.action, binding.count)
     else navigate(binding.action, binding.count)
   }
@@ -1566,7 +1667,8 @@ export function Workspace({
       if (!src()) return ["Shift+Tab Tree", "Tab Ask", "Esc Close"]
       return ["V Select", "yy Copy", "/ Find", "Enter Edit", ...markdown, "Tab Ask"]
     }
-    if (marks().size) return ["Tab Ask", "Del Trash", "u Undo", "Esc Clear", "yy Copy", "dd Cut"]
+    if (marks().size)
+      return ["Tab Ask", "Del Trash", "u Undo", "M Marks", "cw Rename", "Esc Clear", "yy Copy", "dd Cut"]
     if (staged()) return ["pp Paste here", "Esc Cancel"]
     const editing = src() && tree.current()?.path === path() && !working()
     return [
@@ -1774,7 +1876,7 @@ export function Workspace({
     )
   }
 
-  const blocked = () => !!(dialog() || help() || overlay() || edit())
+  const blocked = () => !!(dialog() || help() || overlay() || edit() || overlays.some((active) => active()))
   return (
     <box flexGrow={1} width="100%" minHeight={0} backgroundColor={t().background.base}>
       <box height={1} flexDirection="row" backgroundColor={bg()} paddingX={1} gap={2}>
@@ -2160,6 +2262,7 @@ export function Workspace({
           {edit() ? ":help" : help() ? "Esc Back" : mode() === "prompt" || overlay() ? "F1 Help" : "? Help"}
         </text>
       </box>
+      <tools.Overlay />
       <Show when={dialog()} keyed>
         {(d) => (
           <box
@@ -2259,6 +2362,7 @@ export function Workspace({
           </text>
         </box>
       </Show>
+      <peek.Overlay />
     </box>
   )
 }

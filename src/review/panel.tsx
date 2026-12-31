@@ -1,5 +1,8 @@
+import { symbolPeek } from "../common/peek.js"
+import { target as symbolTarget } from "./symbols.js"
 import { github, openPulls, pullChoices, pullNumber } from "../github/pulls.js"
 import { fitHints } from "../common/help.js"
+import { comparisons, type ViewedPreview } from "./unseen.js"
 import { finishRun, type Wait } from "./turn.js"
 import { reviewNotes } from "./notes.js"
 import { activeFixes, localID, sourceLines, type Note, type SourceLine } from "./feedback.js"
@@ -63,10 +66,12 @@ const help = [
   ", .             Previous or next thread in this file",
   "V               Select lines · c to comment · Esc cancel",
   "m               Toggle viewed and advance",
+  "u               Unseen only · since viewed / full comparison",
   "R / :review     Summary · t thread · T tests · z resolve/reopen",
   "s               Skip a file with a reason",
   "Ctrl+Enter      Save comment or send from summary",
   "F2 / :submit    Save locally / send from summary",
+  "gd / gr         Peek definition / references · arrows pick symbol",
   "n p / Alt+↓ ↑   Next or previous changed file",
   "[ ]             Previous or next hunk",
   "f               Toggle patch and full file",
@@ -163,7 +168,9 @@ export function Review({
   let retryTimer: ReturnType<typeof setTimeout>
   const [reading, focus] = createSignal(false)
   const [full, showFull] = createSignal(false)
-  const [preview, show] = createSignal<Preview>()
+  const [preview, show] = createSignal<ViewedPreview>()
+  const [unseen, filterPending] = createSignal(false)
+  const sinceViewed = comparisons()
   const [current, select] = createSignal("")
   const [collapsed, fold] = createSignal(new Set<string>())
   const [hunk, jump] = createSignal(0)
@@ -199,6 +206,7 @@ export function Review({
   const [refs, setRefs] = createSignal<string[]>([])
   const [refStatus, setRefStatus] = createSignal("")
   const [height, resize] = createSignal(ctx.renderer.height)
+  const peek = symbolPeek(ctx, height)
   const [sequence, seq] = createSignal("")
   const [hint, say] = createSignal("")
   const narrow = () => panel.width < 68
@@ -206,7 +214,12 @@ export function Review({
   const paneWidth = () => (narrow() ? panel.width : panel.width - left() - 1)
   const rows = () =>
     Math.max(1, height() - 4 - (pull() ? 1 : 0) - (state() && feedback.warningText() ? 1 : 0))
-  const files = createMemo(() => state()?.files ?? [])
+  const files = createMemo(() => {
+    const all = state()?.files ?? []
+    if (!unseen()) return all
+    const paths = new Set(feedback.marks().todo)
+    return all.filter((f) => paths.has(f.file))
+  })
   const totals = createMemo(() => files().reduce((n, f) => [n[0] + f.additions, n[1] + f.deletions], [0, 0]))
   const tree = createMemo(() => reviewRows(files(), collapsed()))
   const index = createMemo(() =>
@@ -269,6 +282,7 @@ export function Review({
   }
   let visiting: Note | undefined
   function jumpToComment(item: NonNullable<typeof pendingLine>) {
+    filterPending(false)
     if (!item.path || !files().some((f) => f.file === item.path))
       return notice("No matching file in this patch")
     pick(item.path)
@@ -285,6 +299,7 @@ export function Review({
     else notice("Line outside this patch")
   }
   function visit(n: Note) {
+    filterPending(false)
     if (remoteView() && n.scope === "github")
       return jumpToComment(n.quote ?? { path: n.file, side: n.anchor?.side, line: n.anchor?.first })
     if (n.sent) {
@@ -333,7 +348,7 @@ export function Review({
     const index = feedback.originalRow()
     if (index >= 0) moveLine(index)
   }
-  const locked = () => !!(feedback.open() || feedback.busy())
+  const locked = () => !!(peek.active() || feedback.open() || feedback.busy())
   const blocks = new Map<number, DiffRenderable | LineNumberRenderable>()
   function sides(hunk: number) {
     const block = blocks.get(hunk)
@@ -684,7 +699,8 @@ export function Review({
   createEffect(() => {
     const item = change(),
       comparison = state(),
-      file = full()
+      file = full(),
+      onlyPending = unseen()
     const old = untrack(() => (scroll && !scroll.isDestroyed ? scroll.scrollTop : 0))
     const at = untrack(cursor)
     const keep = item && item.file === lastFile && comparison?.scope === lastScope && file === lastFull
@@ -706,7 +722,10 @@ export function Review({
       try {
         if (!file && pending) await Promise.race([pending, new Promise((resolve) => setTimeout(resolve, 85))])
         if (c.signal.aborted) return
-        const result = await detail(comparison, item, file, c.signal)
+        const result =
+          onlyPending && !file
+            ? await sinceViewed(comparison, item, feedback.prior(comparison, item.file), c.signal)
+            : await detail(comparison, item, file, c.signal)
         if (c.signal.aborted) return
         show(result)
         if (pendingLine) revealComment()
@@ -946,6 +965,7 @@ export function Review({
         p.sources[branch] = next
       }).catch(() => notice("Could not remember review source"))
     }
+    filterPending(false)
     requestedFixes = fixes
     if (fixes) fetchJob?.abort()
     remember()
@@ -1076,7 +1096,9 @@ export function Review({
     e.preventDefault()
     e.stopPropagation()
     const key = keyName(e)
+    if (peek.active() && !waiting()) return void peek.key(key)
     if (waiting()) {
+      peek.close()
       if (e.repeated) return
       if (key === "escape") return panel.close()
       if (e.meta || e.option) return toggleMode(e.name)
@@ -1131,11 +1153,38 @@ export function Review({
       keyTimer = setTimeout(() => seq(""), 1000)
       return
     }
+    if (prefix === "g" && (key === "d" || key === "r") && visual() === undefined) {
+      const s = state(),
+        f = change(),
+        l = line()
+      if (!s || !f || !l) return notice("Choose a source line")
+      const shown = preview()
+      // A filtered comparison can have a different old side from the branch.
+      const source =
+        l.side === "old" && shown && "delta" in shown && shown.delta
+          ? { ...s, from: "", files: [{ ...f, patch: shown.text }] }
+          : s
+      return peek.open(symbolTarget(source, f.file, l), key === "d")
+    }
     if (key === "s" && prefix) return dialog("summary")
     if (key === "escape") return panel.close()
     if (key === "ctrl+c") return
     if (key === "?" || key === "f1") return dialog("help")
     if (key === ":") return dialog("command")
+    if (key === "u" && state()) {
+      batch(() => {
+        const path = current()
+        showFull(false)
+        filterPending(!unseen())
+        const list = files()
+        const first = list.find((f) => f.file === path) ?? list[0]
+        if (first) pick(first.file)
+        else focus(false)
+      })
+      return
+    }
+    if (unseen() && !full() && (!preview() || preview()?.delta) && ["c", "C", "V"].includes(key))
+      return notice("u Full patch to comment on original lines")
     if (key === "R") return feedback.summary()
     if (key === "m") return feedback.mark()
     if (key === "s") return feedback.comment(true)
@@ -1214,20 +1263,22 @@ export function Review({
   const message = () =>
     error() ||
     state()?.problem ||
-    (loading() && !state()
-      ? "Comparing changes…"
-      : !files().length
-        ? state()?.fixes
-          ? "No local changes since PR feedback · R to check replies"
-          : "No " +
-            (scope() === "working" ? "uncommitted " : scope() === "staged" ? "staged " : "") +
-            "changes in " +
-            title() +
-            "." +
-            (scope() === "since" && feedback.all() ? "  " + feedback.all() : "")
-        : !change()
-          ? "Choose a changed file."
-          : preview()?.message || "Loading patch…")
+    (unseen() && state() && !files().length
+      ? "All caught up · u Show all files"
+      : loading() && !state()
+        ? "Comparing changes…"
+        : !files().length
+          ? state()?.fixes
+            ? "No local changes since PR feedback · R to check replies"
+            : "No " +
+              (scope() === "working" ? "uncommitted " : scope() === "staged" ? "staged " : "") +
+              "changes in " +
+              title() +
+              "." +
+              (scope() === "since" && feedback.all() ? "  " + feedback.all() : "")
+          : !change()
+            ? "Choose a changed file."
+            : preview()?.message || "Loading patch…")
   const path = () => (change()?.previous ? label(change()!.previous! + " → " + current()) : label(current()))
   const statusColor = (status?: string) =>
     status === "D" ? red() : status === "A" ? green() : theme().syntax.number
@@ -1241,6 +1292,7 @@ export function Review({
     if (visual() !== undefined) return "j/k Select  c Comment  Esc Cancel"
     if (feedback.thread() && (!narrow() || reading()))
       return "z Resolve  c Reply  C New  , . Thread  R Review"
+    if (unseen()) return "u Show all  m Viewed  n/p File  R Review"
     if (state()?.fixes && !files().length) return "R Check threads  d Source  Esc Close"
     if (remoteView())
       return !pull()
@@ -1250,13 +1302,13 @@ export function Review({
           : linked()
             ? (autoLinked() && feedback.activeFixes() ? "Alt+R" : "d f") +
               " Local fixes  t Discussion  c Note  R Review  d Source"
-            : "t Discussion  c Private note  m Viewed  R Review  d Source"
+            : "t Discussion  c Private note  m Viewed  u Unseen  R Review  d Source"
     if (narrow()) return reading() ? "Tab Files  n/p File  f Toggle" : "Enter Read  d Source  B Base"
     if (reading())
       return full()
         ? "Tab Files  V Select  c Comment  m Viewed  f Diff  R Review"
         : "Tab Files  V Select  c Comment  m Viewed  R Review  [ ] Hunk"
-    return "Enter Read  m Viewed  c Comment  R Review  d Source  B Base"
+    return "Enter Read  m Viewed  u Unseen  c Comment  R Review  d Source  B Base"
   }
   function Content(props: { data: Preview }) {
     return (
@@ -1439,7 +1491,7 @@ export function Review({
           >
             <box height={1} paddingX={1} flexDirection="row" gap={1}>
               <text fg={reading() ? muted() : accent()}>
-                <b>{reading() ? "CHANGES" : "▸ CHANGES"}</b>
+                <b>{unseen() ? "UNSEEN" : reading() ? "CHANGES" : "▸ CHANGES"}</b>
               </text>
               <box flexGrow={1} />
               <text fg={muted()}>{state() && !state()?.problem ? plural(files().length) : ""}</text>
@@ -1525,14 +1577,17 @@ export function Review({
               gap={1}
             >
               <text fg={accent()}>
-                <b>{(reading() ? "▸ " : "") + (full() ? "FILE" : "DIFF")}</b>
+                <b>
+                  {(reading() ? "▸ " : "") +
+                    (full() ? "FILE" : preview()?.delta ? "SINCE VIEWED" : unseen() ? "FULL DIFF" : "DIFF")}
+                </b>
               </text>
               <box flexGrow={1} minWidth={0}>
                 <text truncate fg={theme().text.base}>
                   {path() + lineTitle()}
                 </text>
               </box>
-              <Show when={change()}>
+              <Show when={change() && !preview()?.delta}>
                 <text fg={green()}>{"+" + change()!.additions}</text>
                 <text fg={red()}>{"−" + change()!.deletions}</text>
               </Show>
@@ -1637,6 +1692,7 @@ export function Review({
         </text>
       </box>
       <feedback.Overlay />
+      <peek.Overlay />
       <Show when={menu() && menuHelp()}>
         <box
           position="absolute"

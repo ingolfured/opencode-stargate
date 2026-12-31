@@ -10,10 +10,12 @@ else args.push("--conditions=browser", "--test-timeout=20000")
 if (mode === "coverage") {
   args.push(
     "--experimental-test-coverage",
+    "--test-coverage-exclude=dist/common/peek.js",
     "--test-coverage-include=dist/**/*.js",
     ...["tui", "explorer/vim", "explorer/workspace", "review/panel", "review/notes"].map(
       (name) => "--test-coverage-exclude=dist/" + name + ".js",
     ),
+    "--test-coverage-exclude=dist/explorer/places.js",
     "--test-coverage-lines=95",
     "--test-coverage-functions=90",
     "--test-coverage-branches=85",

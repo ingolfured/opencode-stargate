@@ -2,6 +2,14 @@
 
 [Design home](README.md) · [Review rules](review.md) · [Decisions](decisions.md)
 
+## Follow a symbol
+
+In the Explorer reader (Tab on a source file) or on a Review patch line, use `gd` for a definition or `gr` for references. The reader uses the word under the cursor. Review starts on the first likely identifier. Use ← / → to pick another name on that line, `d` / `r` to switch the lookup, and `j` / `k` to select a result. Enter expands the source for scrolling. Esc closes everything and returns to your original position.
+
+Text results use ripgrep and heuristic labels for definitions, calls and tests. For a language server in trusted local projects, set `STARGATE_LSP_TYPESCRIPT` (or the corresponding upper-case language ID) to an absolute server executable before starting OpenCode. Stargate starts it on demand over stdio, passes `--stdio` to `typescript-language-server`, and falls back to text when unavailable. Other servers that need arguments can use a wrapper. Configured servers run as your user and may read project configuration.
+
+Historical and GitHub lookups use Git text search at the matching local revision. Where unavailable, **Patch only** searches the loaded patch side. No automatic checkout or fetch. These searches are capped at 500 matches.
+
 ## Focus and exit
 
 The current preview has two workspace views, three regular focus targets and temporary overlays. “Normal” means navigating a tree or reading a file or patch, with no text entry, selection or overlay active. The footer always names the active target.
@@ -49,6 +57,12 @@ The following defaults implement the [agreed decisions](decisions.md). All entri
 | `h` / `l` | Collapse or go to parent, expand or enter the first child |
 | `gg` / `G` | First or last visible row |
 | `Enter` | Toggle a folder, edit text in Vim or keep tree focus for external viewers |
+| `b` / `B` | Visit a bookmark or common location / toggle the selected folder or root |
+| `H` / `L` | Go back or forward through up to 50 root changes, restoring selection and expanded folders |
+| `M` | Inspect marks from all roots. Space removes a path. Deletion is blocked when marks lie outside the current root |
+| `cw` on multiple marks | Edit names with ↑↓, Ctrl+U and Backspace. Enter previews the plan. Enter again applies it. Swaps and existing names are refused |
+| `Y` / `P` | Export local file URLs / preview up to 500 files from the clipboard. Enter stages a copy and `pp` pastes it |
+| `z` | Browse ZIP or tar in memory with Python 3. Enter opens a folder or previews 64 KiB. Esc goes up and Ctrl+C exits. Large and encrypted archives can be unavailable |
 | `C` / `Backspace` | Root at a selected directory, or move the browsing root up one level |
 | `U` / `:root` | Move up with the previous root expanded, or restore the session directory |
 | `r` | Refresh tree, visible file, Git status, diffs, upstream and base. Fetch asynchronously |
@@ -191,3 +205,9 @@ If embedding cannot meet the quality checks, use external Vim in the same termin
 - Both routes open the same PR diff in Review. Keep the PR identity and review state separate from local agent feedback. Opening a PR does not check out its branch, send anything to an agent or post to GitHub.
 - Check the PR head and base again before showing a comparison and before dispatch. Renew viewed marks for each revision. If a revision changes, preserve pending notes for inspection and block stale sends. Use the local Review completion rules while the agent is working. Remote patches never fall back to local files. An explicit send for a matching checkout takes a local checkpoint. Press `Alt+R` to verify the net changes, or `d` then `f` from the PR. See [Verify PR fixes](review.md#verify-pr-fixes).
 - Defer GitHub requests until the user chooses a GitHub action. Check that local Review works without GitHub credentials or connectivity and that the PR source is still available when the dashboard shortcut is disabled.
+
+### Re-review after another push
+
+In local or GitHub Review, press `m` to mark a file viewed and `u` to toggle the remaining files. `n` and `p` follow this list. **SINCE VIEWED** compares the selected file to the last version you marked in this comparison, independently of sending agent feedback. **FULL DIFF** means there is no reliable incremental patch. Press `u` again to see the original patch and add line comments. Discussion and review threads remain available, even for hidden files.
+
+This view covers files still in the current comparison. Skips count separately. GitHub uses an on-demand comparison of two commits and falls back to the full PR patch for changed bases, diverging history, missing paths or incomplete comparisons. Local text marks use Git blobs where available. Otherwise the private review store can retain up to 256 KiB per file and 1 MiB of encoded content per review for disk edits. Older marks and oversized files still filter the list. No additional content is sent to an agent.

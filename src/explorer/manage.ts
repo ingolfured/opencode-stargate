@@ -18,7 +18,8 @@ import { promisify } from "node:util"
 import { inside, label, version } from "../common/files.js"
 
 const run = promisify(execFile)
-export type Batch = { root: string; paths: string[] }
+export type Batch = { root: string; paths: string[]; roots?: ReadonlyMap<string, string> }
+const origin = (batch: Batch, path: string) => batch.roots?.get(path) ?? batch.root
 export type Transfer = Batch & { action: "copy" | "move" }
 export type Action = "file" | "folder" | "rename"
 
@@ -59,12 +60,13 @@ async function absent(path: string) {
   if (found) throw Error("Already exists · " + basename(path))
 }
 
-export async function selected({ root, paths }: Batch) {
+export async function selected(batch: Batch) {
+  const { paths } = batch
   const set = new Set(paths)
   if (!paths.length || set.size !== paths.length) throw Error("Choose distinct items")
   for (const path of paths) {
-    await checked(root, path)
-    for (let dir = dirname(path); dir !== root; dir = dirname(dir))
+    await checked(origin(batch, path), path)
+    for (let dir = dirname(path); dir !== dirname(dir); dir = dirname(dir))
       if (set.has(dir)) throw Error("Select the folder or its contents, not both")
   }
 }
@@ -103,6 +105,24 @@ export async function renameItem(root: string, path: string, name: string) {
   return dest
 }
 
+// Validate the complete plan before the first move. Existing names,
+// including swaps and cycles, are never overwritten.
+export async function bulkRename(batch: Batch, names: string[]) {
+  await selected(batch)
+  if (names.length !== batch.paths.length) throw Error("Enter one name per item")
+  const targets = new Set<string>()
+  const jobs = new Map<string, string>()
+  for (const [index, path] of batch.paths.entries()) {
+    const dest = child(dirname(path), names[index])
+    if (dest === path) continue
+    if (targets.has(dest)) throw Error("Duplicate destination · " + basename(dest))
+    targets.add(dest)
+    await absent(dest)
+    jobs.set(path, dest)
+  }
+  await apply({ ...batch, paths: [...jobs.keys()] }, (path) => move(path, jobs.get(path)!))
+}
+
 export async function transfer(batch: Transfer, root: string, dir: string) {
   await checked(root, dir, true)
   await selected(batch)
@@ -125,7 +145,7 @@ async function apply(batch: Batch, action: (path: string) => Promise<void>) {
   let done = 0
   for (const path of batch.paths) {
     try {
-      await checked(batch.root, path)
+      await checked(origin(batch, path), path)
       await action(path)
       done++
     } catch (err) {
@@ -190,7 +210,7 @@ export async function trash(batch: Batch, undo: Receipt[] = []) {
   await apply(batch, async (path) => {
     const id = await identity(path)
     await run("gio", ["trash", path])
-    undo.push(await receipt(batch.root, path, bin, id))
+    undo.push(await receipt(origin(batch, path), path, bin, id))
   })
 }
 

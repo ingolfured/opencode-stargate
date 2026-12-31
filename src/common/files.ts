@@ -2,6 +2,13 @@ import { constants } from "node:fs"
 import { lstat, open, opendir, realpath } from "node:fs/promises"
 import { basename, extname, join, relative, sep } from "node:path"
 
+// OpenCode runs on Bun. A missing binary can close its pipe before the
+// child process emits an error. Check on demand, never when mounting a view.
+export function toolMissing(name: "rg" | "git" | "vim") {
+  const runtime = (globalThis as { Bun?: { which?: (name: string) => string | null } }).Bun
+  return runtime?.which?.(name) === null
+}
+
 export type Entry = { path: string; name: string; folder: boolean; link: boolean }
 export type Row = Entry & { depth: number }
 export type Source = {
@@ -362,4 +369,10 @@ export function word(lines: string[], point: Point, dir: number): Point {
     if (col !== undefined) return { row, col }
   }
   return point
+}
+
+export function sensitive(name: string) {
+  return /(^|\/)(\.env($|\.)|\.npmrc$|\.netrc$|id_(rsa|ed25519)|credentials\.json$)|\.(key|pem|p12|pfx)$/i.test(
+    name,
+  )
 }

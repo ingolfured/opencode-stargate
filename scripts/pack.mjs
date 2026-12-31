@@ -15,6 +15,8 @@ async function npm(temp, ...args) {
   args.push("--cache", join(temp, "cache"), "--offline", "--ignore-scripts")
   const npmCli = process.env.npm_execpath
   const cwd = join(temp, "package")
+  // A prebuilt CI archive skips the local packaging step.
+  await mkdir(cwd, { recursive: true })
   if (npmCli) await exec(process.execPath, [npmCli, ...args], { cwd })
   else await exec("npm", args, { cwd })
 }
@@ -22,6 +24,11 @@ async function npm(temp, ...args) {
 async function archive(temp) {
   const manifest = JSON.parse(await readFile("package.json", "utf8"))
   assert.equal(manifest.name, "opencode-stargate")
+  assert.equal(manifest.private, true, "only the staged archive may be published")
+  const lock = JSON.parse(await readFile("package-lock.json", "utf8"))
+  assert.equal(manifest.version, lock.version)
+  assert.equal(manifest.version, lock.packages[""].version)
+  if (process.env.RELEASE_VERSION) assert.equal(manifest.version, process.env.RELEASE_VERSION)
   assert.equal(manifest.exports["./tui"], "./dist/tui.js")
   assert.equal(manifest.license, "MIT")
   assert.deepEqual(Object.keys(manifest.dependencies ?? {}), [], "the host supplies the runtime")
@@ -43,7 +50,18 @@ async function archive(temp) {
   const stage = join(temp, "package")
   await mkdir(stage)
   await cp("dist", join(stage, "dist"), { recursive: true })
-  for (const file of ["README.md", "LICENSE"]) await copyFile(file, join(stage, file))
+  await copyFile("LICENSE", join(stage, "LICENSE"))
+  // Keep media out of the tarball. GitHub resolves relative links on the PR,
+  // while npm needs URLs pointing to the merged documentation.
+  const repo = "https://github.com/ingolfured/opencode-stargate"
+  const readme = (await readFile("README.md", "utf8"))
+    .replaceAll(
+      "](documentation/media/",
+      "](https://raw.githubusercontent.com/ingolfured/opencode-stargate/master/documentation/media/",
+    )
+    .replaceAll("](documentation/", "](" + repo + "/blob/master/documentation/")
+    .replaceAll("](LICENSE)", "](" + repo + "/blob/master/LICENSE)")
+  await writeFile(join(stage, "README.md"), readme)
   await writeFile(join(stage, "package.json"), JSON.stringify(metadata, null, 2) + "\n")
   await npm(temp, "pack", "--pack-destination", temp)
   return join(temp, manifest.name + "-" + manifest.version + ".tgz")
@@ -51,8 +69,8 @@ async function archive(temp) {
 
 // The end-to-end suite runs the offline installation, outside the checkout.
 // An unexpected import should fail here even if the developer has it installed.
-export async function installArchive(temp) {
-  const tarball = await archive(temp)
+export async function installArchive(temp, candidate) {
+  const tarball = candidate ? resolve(candidate) : await archive(temp)
   const bytes = await readFile(tarball)
   const files = (await exec("tar", ["-tzf", tarball])).stdout
     .trimEnd()
@@ -84,8 +102,17 @@ export async function installArchive(temp) {
     const content = await readFile(join(dir, name), "utf8")
     if (name === "package.json") {
       const pkg = JSON.parse(content)
+      assert.equal(pkg.name, "opencode-stargate")
+      assert.equal(pkg.version, JSON.parse(await readFile("package.json", "utf8")).version)
       assert.equal(pkg.exports["./tui"], "./dist/tui.js")
-      for (const field of ["scripts", "devDependencies", "dependencies", "overrides"])
+      for (const field of [
+        "private",
+        "scripts",
+        "devDependencies",
+        "dependencies",
+        "overrides",
+        "publishConfig",
+      ])
         assert.equal(pkg[field], undefined)
     } else if (name.startsWith("dist/")) {
       assert.equal(content, await readFile(name, "utf8"))
