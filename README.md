@@ -112,9 +112,14 @@ Large or incomplete Markdown previews show highlighted source to keep navigation
 
 ### Select, ask and manage files
 
-Press `Space` on files or folders to mark them and move down. In `Ctrl+P` search, press `Ctrl+T` to mark a result. Press `Tab` with marks to jump to the prompt. Type a question and press `Enter`. Stargate sends a list of paths alongside the question. The agent decides what to read. Directories stay as single paths, even outside the session directory. `Ctrl+U` removes marks in the prompt. Marks last until cleared, the browsing root changes or Explorer closes.
+Press `Space` on files or folders to mark them and move down. In `Ctrl+P` search, press `Ctrl+T` to mark a result. Press `Tab` with marks to jump to the prompt. Type a question and press `Enter`. Stargate sends a list of paths alongside the question. The agent decides what to read. Directories stay as single paths, even outside the session directory. `Ctrl+U` removes marks in the prompt. Marks follow you across browsing roots. Press `M` to inspect the list and Space to remove one. Esc in the tree clears the list. Closing Explorer also clears it.
 
 Tree actions use marked items or the highlighted row. `yy` stages a copy and `dd` stages a move. Navigate to a folder and press `pp` to paste inside it. On a file, paste targets its parent. `Esc` clears marks or cancels staging. Use `a` for a new file, `A` for a new folder or `cw` to rename one item. In name entry use Backspace or `Ctrl+U` to clear, then Enter to confirm.
+
+- `b` opens Places. `B` toggles a bookmark for the selected folder or current root. `H` and `L` go back and forward between roots.
+- With several marks, `cw` opens an editable list. Use ↑↓ and Ctrl+U to replace each name. Enter previews all changes. Enter again applies them. Esc goes back. Existing destinations are refused.
+- `Y` copies files to the system clipboard as local file URLs. `P` previews a copied list. Enter stages copies, then `pp` pastes in the tree. External cuts are always imported as copies.
+- `z` browses a ZIP or tar archive using optional Python 3. Enter opens folders or previews text in memory. Esc goes up, Ctrl+C closes.
 
 **Delete moves items to the Wastebasket immediately.** This includes marked items inside collapsed folders. Press `u` in the tree to restore the latest batch in this OpenCode session. If a destination is occupied, move the replacement aside and retry. Undo is in memory and survives closing the panel. After restarting OpenCode, use Files → Wastebasket to restore items.
 
