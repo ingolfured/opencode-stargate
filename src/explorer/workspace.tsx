@@ -1,3 +1,4 @@
+import { symbolPeek } from "../common/peek.js"
 import { syntaxRules, withFallback } from "../common/syntax.js"
 import {
   getTreeSitterClient,
@@ -145,6 +146,7 @@ export function Workspace({
   const id = sessionID ?? "home:" + base
   const [state, save] = ctx.storage.store("explorer-v1", { initial: { projects: {} as Record<string, Nav> } })
   const saved = untrack(() => state.projects[base])
+  const overlays: (() => boolean)[] = []
   const [mode, focus] = createSignal<Pane>("tree")
   const [msg, say] = createSignal("")
   let messageTimer: ReturnType<typeof setTimeout>
@@ -155,6 +157,8 @@ export function Workspace({
   }
   const tree = treeState(base, saved, notice)
   const [rows, height] = createSignal(Math.max(1, ctx.renderer.height - 4))
+  const peek = symbolPeek(ctx, () => rows() + 3)
+  overlays.push(peek.active)
   const [treeRows, treeHeight] = createSignal(20)
   const visibleRows = createMemo(() => tree.rows().slice(tree.offset(), tree.offset() + treeRows()))
   const [hintsByPath, setHints] = createSignal(new Map<string, "empty" | "filtered">())
@@ -1236,12 +1240,13 @@ export function Workspace({
       editor?.handlePaste(e)
       return
     }
-    if (!help()) pasteText(new TextDecoder().decode(e.bytes))
+    if (!help() && !peek.active()) pasteText(new TextDecoder().decode(e.bytes))
   }
   function onKey(e: KeyEvent) {
     if (!panel.focused || e.eventType === "release") return
     e.preventDefault()
     e.stopPropagation()
+    if (peek.active()) return void peek.key(keyName(e))
     if (edit()) {
       editor?.handleKeyPress(e)
       return
@@ -1415,6 +1420,22 @@ export function Workspace({
     )
       return
     clearTimeout(keyTimer)
+    if (sequence() === "g" && mode() === "reader" && !mark() && !rendered() && (key === "d" || key === "r")) {
+      seq("")
+      const file = src()
+      if (file)
+        peek.open(
+          {
+            root: tree.root(),
+            path: file.path,
+            ...point(),
+            text: file.lines[point().row],
+            hidden: tree.hidden(),
+          },
+          key === "d",
+        )
+      return
+    }
     const binding = command(sequence(), key, mode(), !!mark())
     if (binding.pending !== undefined) {
       seq(binding.pending)
@@ -1779,7 +1800,7 @@ export function Workspace({
     )
   }
 
-  const blocked = () => !!(dialog() || help() || overlay() || edit())
+  const blocked = () => !!(dialog() || help() || overlay() || edit() || overlays.some((active) => active()))
   return (
     <box flexGrow={1} width="100%" minHeight={0} backgroundColor={t().background.base}>
       <box height={1} flexDirection="row" backgroundColor={bg()} paddingX={1} gap={2}>
@@ -2264,6 +2285,7 @@ export function Workspace({
           </text>
         </box>
       </Show>
+      <peek.Overlay />
     </box>
   )
 }

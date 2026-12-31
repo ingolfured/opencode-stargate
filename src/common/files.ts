@@ -370,3 +370,9 @@ export function word(lines: string[], point: Point, dir: number): Point {
   }
   return point
 }
+
+export function sensitive(name: string) {
+  return /(^|\/)(\.env($|\.)|\.npmrc$|\.netrc$|id_(rsa|ed25519)|credentials\.json$)|\.(key|pem|p12|pfx)$/i.test(
+    name,
+  )
+}
