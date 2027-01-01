@@ -31,7 +31,7 @@ async function registry(t) {
     res.writeHead(200, { "content-type": "application/json" }).end(
       JSON.stringify({
         name: pkg.name,
-        "dist-tags": { next: pkg.version },
+        "dist-tags": { latest: pkg.version },
         versions: { [pkg.version]: { ...pkg, dist: { integrity, tarball: url + tarPath } } },
       }),
     )
@@ -40,11 +40,11 @@ async function registry(t) {
   await once(server, "listening")
   t.after(() => server.close())
   const url = "http://127.0.0.1:" + server.address().port
-  return { url, tarPath, requests }
+  return { url, tarPath, requests, version: pkg.version }
 }
 
 test("one-command install and removal work without development tools or optional programs", async (t) => {
-  const { url, tarPath, requests } = await registry(t)
+  const { url, tarPath, requests, version } = await registry(t)
   const disposers = []
   const home = await tempDirectory(t, disposers)
   const root = join(home, "sample")
@@ -65,11 +65,18 @@ test("one-command install and removal work without development tools or optional
   }
   await writeFile(join(home, ".npmrc"), "registry=" + env.npm_config_registry + "\n")
   const plugin = (action) =>
-    exec("opencode", ["plugin", action, "opencode-stargate@next"], { env, cwd: root, timeout: 10000 })
+    exec("opencode", ["plugin", action, "opencode-stargate"], { env, cwd: root, timeout: 10000 })
   const config = join(home, "config", "opencode", "cli.json")
   await plugin("add")
   assert.ok(requests.some(([method, path]) => method === "GET" && path === tarPath))
-  assert.match(await readFile(config, "utf8"), /opencode-stargate@next/)
+  assert.deepEqual(JSON.parse(await readFile(config, "utf8")).plugins, ["opencode-stargate"])
+  // Keep update checks isolated from any running OpenCode service.
+  const { stdout } = await exec("opencode", ["plugin", "check", "opencode-stargate", "--standalone"], {
+    env,
+    cwd: root,
+    timeout: 10000,
+  })
+  assert.ok(stdout.includes(version + " (current)"), stdout)
   const ui = await terminal(t, { root, env, disposers, startHome: true })
   await ui.press("\x1be", /welcome\.ts/)
   await ui.press("\x10", /Find files/)

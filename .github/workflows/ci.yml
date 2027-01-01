@@ -60,7 +60,7 @@ jobs:
           echo "STARGATE_ARCHIVE=$PWD/artifacts/$file" >> "$GITHUB_ENV"
       - name: Rehearse npm staging offline
         if: matrix.node == '26.x'
-        run: npm stage publish "$STARGATE_ARCHIVE" --access public --tag next --dry-run --offline --ignore-scripts --registry=http://127.0.0.1:1/
+        run: npm stage publish "$STARGATE_ARCHIVE" --access public --tag latest --dry-run --offline --ignore-scripts --registry=http://127.0.0.1:1/
       - name: Verify and install the OpenCode test binary
         shell: bash
         env:

@@ -1,7 +1,7 @@
 # Stargate documentation
 
 - [Quick start and keyboard guide](../README.md) covers Explorer, Review and installation.
-- [Development walkthrough](workflows.md) covers file actions, source navigation, PR checks and authoring.
+- [Walkthrough](workflows.md) covers file actions, source navigation, PR checks and authoring.
 - [Installation and troubleshooting](installation.md) covers packages, local builds and optional tools.
 - [Reviewing changes with your agent](feedback.md) covers private comments, delivery, storage and follow-up.
 - [GitHub review](github.md) follows a pull request from a comment through local verification.

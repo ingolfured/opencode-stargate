@@ -17,11 +17,11 @@ I want to understand a change, ask for a fix and verify the result without losin
 3. **Let me finish a review.** Connect a failing check to source, a review thread to a verified fix, and a rewritten commit to a recoverable reply. [Try the review scenarios](#finish-a-review).
 4. **Let me prepare my own PR.** Start with an editable draft and the existing Git boundaries. Decide on publishing and merge permissions separately.
 
-The labels below describe the starting point at `04280de`. **Keep** identifies existing behaviour, **Extend** identifies partial support and **New** identifies a gap at that point. See the [development walkthrough](../workflows.md) for the implemented controls, limits and verification steps.
+The labels below describe the starting point at `04280de`. **Keep** identifies existing behaviour, **Extend** identifies partial support and **New** identifies a gap at that point. See the [walkthrough](../workflows.md) for the implemented controls, limits and verification steps.
 
 [Files](#find-and-manage-files) · [Code](#understand-code) · [Agent](#work-with-my-agent) · [Reviewing a PR](#review-a-pull-request) · [Authoring a PR](#get-my-own-change-ready)
 
-See the [current controls](interaction.md) for what works today. The baseline is the combined local preview at `04280de`. The [GitHub guide](../github.md#submit-a-github-review) distinguishes development features from npm 0.0.1. The walkthrough takes precedence over proposed gestures below.
+See the [current controls](interaction.md) for what works today. The baseline is the combined local preview at `04280de`. The [GitHub guide](../github.md#submit-a-github-review) explains which actions post to GitHub. The walkthrough takes precedence over proposed gestures below.
 
 ## Find and manage files
 

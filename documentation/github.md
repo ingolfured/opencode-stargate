@@ -61,7 +61,7 @@ Stargate checks the balances only when you ask. It can reuse a verified username
 
 ### Sign in from OpenCode
 
-In the development build, Review shows **Signed out · Sign in** on the PR, the picker and the rate-limit screen. You can keep browsing public PRs without signing in.
+Review shows **Signed out · Sign in** on the PR, the picker and the rate-limit screen. You can keep browsing public PRs without signing in.
 
 1. Click **Sign in** or choose **Ctrl+K → Sign in to GitHub**. If GitHub CLI is missing, **Enter** opens [its installation page](https://cli.github.com/). Install `gh` on the machine running OpenCode and press **r** to retry. Restart OpenCode if you changed its PATH.
 2. Press **y** to copy the one-time code or type it yourself. Press **Enter** to open [GitHub device activation](https://github.com/login/device). If the browser cannot open, use that link on another device.
@@ -82,7 +82,7 @@ Stargate queries GitHub when you choose a GitHub action, including [issue lookup
 
 ## Submit a GitHub review
 
-The development build adds public reviews. In npm 0.0.1 GitHub access is read-only. To publish from this checkout, choose **Ctrl+K → Sign in to GitHub** or supply a token with **Pull requests** write access to the target repository. Stargate uses the credentials described above. Restart OpenCode after changing its environment.
+To submit a review, choose **Ctrl+K → Sign in to GitHub** or supply a token with **Pull requests** write access to the target repository. Stargate uses the credentials described above. Restart OpenCode after changing its environment.
 
 When the local review summary shows a linked PR, press **Shift+S** or click **Submit review to GitHub**. This opens the review form for the published PR. Viewed marks and private notes stay local. To approve with a comment, press **b**, write the summary, save with **Ctrl+S**, then press **a** to preview the approval.
 
@@ -111,7 +111,7 @@ Analysis-only requests leave the local checkpoint alone. The same snapshot limit
 
 ## Reply to a conversation
 
-In the development build, choose a comment in **Discussion** or **t** and press **a**. Each action has its own preview. Check the PR, account, original comment and exact outgoing text. Only **Ctrl+Enter** or typing `:publish` and pressing Enter on that preview sends the action to GitHub.
+Choose a comment in **Discussion** or **t** and press **a**. Each action has its own preview. Check the PR, account, original comment and exact outgoing text. Only **Ctrl+Enter** or typing `:publish` and pressing Enter on that preview sends the action to GitHub.
 
 | Key   | Action                                                                                                                                                                                                                 |
 | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

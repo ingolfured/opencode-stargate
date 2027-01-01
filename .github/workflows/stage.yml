@@ -1,10 +1,10 @@
-name: Stage a preview for npm approval
+name: Stage a release for npm approval
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Exact version from master to stage on npm under next
+        description: Exact version from master to stage on npm under latest
         required: true
         type: string
 
@@ -45,4 +45,4 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           file="opencode-stargate-$VERSION.tgz"
           sha256sum --check "$file.sha256"
-          npm stage publish "./$file" --access public --tag next --ignore-scripts
+          npm stage publish "./$file" --access public --tag latest --ignore-scripts
