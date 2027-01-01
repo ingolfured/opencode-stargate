@@ -32,7 +32,7 @@
     "test:large": "npm run build && node --conditions=browser test/performance/large.mjs"
   },
   "devDependencies": {
-    "@babel/core": "7.29.21",
+    "@babel/core": "8.1.9",
     "@babel/preset-typescript": "7.29.17",
     "@opencode/plugin": "2.6.7",
     "@opencode/theme": "2.6.7",
