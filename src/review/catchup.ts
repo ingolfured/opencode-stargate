@@ -13,7 +13,16 @@ export function fingerprint(s: Comparison, p: Pull): Seen {
         .slice(0, 500)
         .map((f) => [
           digest(f.file),
-          digest(JSON.stringify([f.status, f.newID, f.patch?.slice(0, 64000), f.additions, f.deletions])),
+          digest(
+            JSON.stringify([
+              f.status,
+              f.newID,
+              f.patch && f.patch.length > 64000 ? digest(f.patch) : f.patch,
+              f.additions,
+              f.deletions,
+              ...(f.previous ? [f.previous] : []),
+            ]),
+          ),
         ]),
     ),
     status: [p.ci, p.approvals, p.merge].join(" · "),
@@ -21,8 +30,8 @@ export function fingerprint(s: Comparison, p: Pull): Seen {
 }
 export function changes(s: Comparison, p: Pull, now: Seen, last?: Seen) {
   const prior = new Set(last?.messages)
-  const files = s.files.filter((f) => now.files[digest(f.file)] !== last?.files[digest(f.file)])
-  const messages = p.discussion.filter((_, i) => !prior.has(now.messages[i]))
+  const files = s.files.slice(0, 500).filter((f) => now.files[digest(f.file)] !== last?.files[digest(f.file)])
+  const messages = p.discussion.slice(0, 500).filter((_, i) => !prior.has(now.messages[i]))
   const incomplete = [...p.incomplete]
   if (p.discussion.length > 500 || s.files.length > 500) incomplete.push("first 500 tracked")
   return {
@@ -33,7 +42,9 @@ export function changes(s: Comparison, p: Pull, now: Seen, last?: Seen) {
       last && last.status !== now.status ? "Previously " + last.status : "",
       now.status,
       files.length + " changed or new · " + messages.length + " new or updated messages",
-      last ? Object.keys(last.files).filter((k) => !(k in now.files)).length + " files no longer listed" : "",
+      last && s.files.length <= 500
+        ? Object.keys(last.files).filter((k) => !(k in now.files)).length + " files no longer listed"
+        : "",
       incomplete.length ? "Partial · " + incomplete.join(", ") : "",
     ]
       .filter(Boolean)

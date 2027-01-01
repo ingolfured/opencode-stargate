@@ -238,3 +238,33 @@ test("PR catch up stores fingerprints only and separates new messages from updat
   assert.equal(report.files.length, 1)
   assert.equal(changes(s, p, now, now).messages.length, 0)
 })
+
+test("authoring rejects a draft if origin was redirected to a fork", async (t) => {
+  const { repo, g, actions } = await setup(t)
+  const plan = draftPlan("master", ["abc123 A new PR"], [])
+  await g("remote", "set-url", "origin", "https://github.com/acme/fork.git")
+  await assert.rejects(prepare(repo, plan, signal, "acme/relay"), /repository changed/)
+  assert.deepEqual(actions, [])
+})
+test("large PR catch up respects tracking bounds, rename origins and the end of long patches", () => {
+  const s = { files: Array.from({ length: 501 }, (_, i) => ({ file: i + ".ts" })) }
+  s.files[0].patch = "a".repeat(64000) + "b"
+  s.files[1].previous = "before.ts"
+  const p = {
+    head: "123",
+    incomplete: [],
+    discussion: Array.from({ length: 501 }, (_, id) => ({ id, body: "message" })),
+  }
+  const last = fingerprint(s, p)
+  const same = changes(s, p, last, last)
+  assert.equal(same.messages.length, 0)
+  assert.match(same.summary, /first 500 tracked/)
+  s.files[0].patch = "a".repeat(64000) + "c"
+  s.files[1].previous = "renamed.ts"
+  p.discussion[3].body = "updated"
+  const updated = changes(s, p, fingerprint(s, p), last)
+  assert.deepEqual(updated.files, s.files.slice(0, 2))
+  assert.deepEqual(updated.messages, [p.discussion[3]])
+  s.files.unshift({ file: "addition.ts" })
+  assert.doesNotMatch(changes(s, p, fingerprint(s, p), last).summary, /files no longer listed/)
+})
