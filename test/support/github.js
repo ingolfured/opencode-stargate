@@ -2,6 +2,12 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { feature, git } from "./review.js"
 
+// Exercise the same published diff path from Home and from an active session.
+export async function openPR(ui, expected) {
+  await ui.press("\x1br", /Reading Git worktree|All vs |Since last review|Local fixes since feedback/)
+  await ui.press("dp", expected)
+}
+
 export function responses(head = "a".repeat(40)) {
   const base = { sha: "b".repeat(40), ref: "main" }
   const repo = { full_name: "acme/relay" }

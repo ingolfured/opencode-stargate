@@ -3,11 +3,9 @@ import assert from "node:assert/strict"
 import { join } from "node:path"
 import { writeFile } from "node:fs/promises"
 import { fixture, terminal } from "../../support/terminal.js"
-import { setupPR } from "../../support/github.js"
+import { setupPR, openPR } from "../../support/github.js"
 
-const altG = "\x1bg",
-  altR = "\x1br",
-  esc = "\x1b"
+const esc = "\x1b"
 async function start(t, hold, width = 105) {
   const box = await fixture(t, { receiver: true, startHome: true })
   const data = await setupPR(box)
@@ -27,10 +25,10 @@ async function start(t, hold, width = 105) {
   data["pulls/42/comments"][0].created_at = "2026-05-01T13:04:12Z"
   await writeFile(join(box.home, "github.json"), JSON.stringify(data))
   const ui = await terminal(t, box, width, 27)
-  await ui.press(altG, /PULL REQUEST/)
+  await openPR(ui, /PULL REQUEST/)
   return { ui, box, data, release: () => writeFile(join(box.home, "release"), "") }
 }
-test("anonymous Alt+G reopens without traffic, refreshes live and keeps a useful PR during throttling", async (t) => {
+test("anonymous published review reopens without traffic, refreshes live and keeps a useful PR during throttling", async (t) => {
   const box = await fixture(t, { receiver: true, startHome: true })
   const data = await setupPR(box)
   delete box.env.GH_TOKEN
@@ -41,12 +39,12 @@ test("anonymous Alt+G reopens without traffic, refreshes live and keeps a useful
   const save = () => writeFile(join(box.home, "github.json"), JSON.stringify(data))
   await save()
   const ui = await terminal(t, box, 112, 27)
-  await ui.press(altG, /Checks failed/)
+  await openPR(ui, /Checks failed/)
   await ui.press("ggjj", /Adjust retries/)
-  await ui.press(altG, /Ask anything/)
+  await ui.press("\x1br", /Ask anything/)
   const first = await box.read("github-calls")
   assert.equal(first.trim().split("\n").length, 8)
-  await ui.press(altG, /Cached .*r Refresh/)
+  await openPR(ui, /Cached .*r Refresh/)
   await ui.until(/Adjust retries/)
   assert.equal(await box.read("github-calls"), first)
   data["pulls/42/reviews"][0].state = "CHANGES_REQUESTED"
@@ -59,12 +57,12 @@ test("anonymous Alt+G reopens without traffic, refreshes live and keeps a useful
   await ui.press("r", /Cached · r after \d\d:\d\d:\d\d/)
   await ui.press("n", /timeout = 750/)
   await ui.press("r", /Cached · r after/)
-  await ui.press(altG, /Ask anything/)
-  await ui.press(altG, /Cached · r after/)
+  await ui.press("\x1br", /Ask anything/)
+  await openPR(ui, /Cached · r after/)
   assert.equal((await box.read("github-calls")).trim().split("\n").length, 15)
   await assert.rejects(box.read("published"), { code: "ENOENT" })
 })
-test("signed-in Alt+G reuses a complete view and commit list, and checks mutable state on r", async (t) => {
+test("signed-in published review reuses a complete view and commit list, and checks mutable state on r", async (t) => {
   const box = await fixture(t, { receiver: true, startHome: true })
   const data = await setupPR(box)
   const pr = data["pulls/42"]
@@ -73,12 +71,12 @@ test("signed-in Alt+G reuses a complete view and commit list, and checks mutable
   const save = () => writeFile(join(box.home, "github.json"), JSON.stringify(data))
   await save()
   const ui = await terminal(t, box, 112, 27)
-  await ui.press(altG, /Checks failed/)
+  await openPR(ui, /Checks failed/)
   await ui.press("ggjj", /Adjust retries/)
   await ui.until(/1 approval/)
-  await ui.press(altG, /Ask anything/)
+  await ui.press("\x1br", /Ask anything/)
   const first = await box.read("github-calls")
-  await ui.press(altG, /Cached .*r Refresh/)
+  await openPR(ui, /Cached .*r Refresh/)
   await ui.until(/Adjust retries/)
   assert.equal(await box.read("github-calls"), first)
   data["pulls/42/reviews"][0].state = "CHANGES_REQUESTED"
@@ -145,9 +143,9 @@ test("Description.md renders before comments, selects original Markdown and rest
   assert.ok(ui.screen().indexOf("timeout = 750") < ui.screen().indexOf("Can we keep"))
   assert.ok(ui.screen().indexOf("Can we keep") < ui.screen().indexOf("backoff = true"))
   await ui.press("j", /return code >= 500/)
-  await ui.press(altG, /Ask anything/)
-  await ui.press(altG, /return code >= 500/)
-  await ui.press(altR, /timeout = 2000/)
+  await ui.press("\x1br", /Ask anything/)
+  await openPR(ui, /return code >= 500/)
+  await ui.press("da", /timeout = 2000/)
   assert.doesNotMatch(ui.screen(), /PULL REQUEST|Description.md/)
 })
 test("Discussion opens the right line and keeps inline display rows out of anchors", async (t) => {
@@ -217,13 +215,13 @@ test("split review shows personal and published comments separately and keeps th
 test("PR source position and split patch selection survive reopening and a real Description.md is distinct", async (t) => {
   const { ui, box, data } = await start(t, undefined, 158)
   await ui.press("\rmjj", /Source · 3\/6/)
-  await ui.press(altG, /Ask anything/)
-  await ui.press(altG, /Source · 3\/6/)
+  await ui.press("\x1br", /Ask anything/)
+  await openPR(ui, /Source · 3\/6/)
   await ui.press("n", /timeout = 750/)
   await ui.until(/Split/)
   await ui.press("\rjj", /new 2/)
-  await ui.press(altG, /Ask anything/)
-  await ui.press(altG, /timeout = 750/)
+  await ui.press("\x1br", /Ask anything/)
+  await openPR(ui, /timeout = 750/)
   await ui.press("\r", /new 2/)
   // A Git rename changes the head. The previous patch is immutable.
   data["pulls/42"].head.sha = "d".repeat(40)
@@ -250,8 +248,8 @@ test("PR Markdown previews show additions and removals, then source for accurate
   data["pulls/42/reviews"] = []
   await writeFile(join(box.home, "github.json"), JSON.stringify(data))
   const ui = await terminal(t, box, 126, 34)
-  await ui.press(
-    altG,
+  await openPR(
+    ui,
     (s) =>
       s.includes("Rendered Markdown") &&
       s.includes("New option") &&

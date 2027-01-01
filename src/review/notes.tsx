@@ -17,7 +17,6 @@ import {
 } from "../git/comparison.js"
 import {
   digest,
-  activeFixes,
   anchor,
   emptyBook,
   location,
@@ -53,6 +52,8 @@ type Input = Props & {
   sessionDir: string
   height: () => number
   state: () => Comparison | undefined
+  prNumber: () => number | undefined
+  openGitHubReview: () => void
   change: () => Change | undefined
   preview: () => ViewedPreview | undefined
   lines: () => SourceLine[]
@@ -489,6 +490,12 @@ export function reviewNotes(p: Input) {
             " unseen",
     )
   }
+  const reviewPR = () => !book().attempt && p.prNumber()
+  function githubReview() {
+    if (busy() || !reviewPR()) return
+    close()
+    p.openGitHubReview()
+  }
   function summary() {
     const s = p.state()
     if (!s || open()) return
@@ -633,6 +640,7 @@ export function reviewNotes(p: Input) {
     if (by) return choose((i) => clamp(i + by, 0, list().length - 1))
     if (e.repeated) return
     if (k === ":") return type(":")
+    if (k === "S") return githubReview()
     if (k === "T" && outcome()) return setOpen("tests")
     if (k === "P" && text()) return setOpen("request")
     if (k === "ctrl+return" || k === "ctrl+enter") {
@@ -672,7 +680,7 @@ export function reviewNotes(p: Input) {
           "You    " + clean(item.body),
           ...(item.reply ? ["Agent  " + label(item.reply.text)] : []),
           ...(item.quote && book().replies?.some((r) => r.id === item.quote!.id)
-            ? ["Reply draft · Alt+G → Discussion → a"]
+            ? ["Reply draft · d p → Discussion → a"]
             : []),
         ].join("\n"),
       )
@@ -775,7 +783,7 @@ export function reviewNotes(p: Input) {
             </text>
             <text fg={fg()}>
               {
-                "Comment   Ctrl+Enter or Ctrl+S saves locally. Enter adds a line.\nEsc keeps an unfinished draft. Ctrl+Y copies. Ctrl+X discards edits.\nSummary   Enter visits a note. t shows the full thread. T shows the latest test report.\ne edits. c replies to sent notes. x excludes a pending note.\nYellow means the agent reported a fix. Only you resolve with z.\nP previews exactly what will be sent.\nCtrl+Enter or :submit sends pending comments to the named agent.\nDelivery unknown? Check the chat first, then :accepted or :unsent."
+                "Comment   Ctrl+Enter or Ctrl+S saves locally. Enter adds a line.\nEsc keeps an unfinished draft. Ctrl+Y copies. Ctrl+X discards edits.\nSummary   Enter visits a note. t shows the full thread. T shows the latest test report.\ne edits. c replies to sent notes. x excludes a pending note.\nYellow means the agent reported a fix. Only you resolve with z.\nP previews the agent request. Shift+S opens the GitHub review form.\nCtrl+Enter or :submit sends pending comments to the named agent.\nDelivery unknown? Check the chat first, then :accepted or :unsent."
               }
             </text>
             <text fg={accent2()}>Esc Back</text>
@@ -860,12 +868,22 @@ export function reviewNotes(p: Input) {
                     " · " +
                     label(p.state()?.base || "")}
             </text>
-            <text fg={fg()} truncate>
-              {"Target    " + target()}
-            </text>
+            <Show when={!reviewPR() || saved().length}>
+              <text fg={fg()} truncate>
+                {"Target    " + target()}
+              </text>
+            </Show>
             <text fg={green()} truncate>
               {counter() + (all() ? "   " + all() : "")}
             </text>
+            <Show when={reviewPR()}>
+              {(number) => (
+                <text fg={accent2()} truncate onMouseDown={githubReview}>
+                  <b>{"Shift+S  Submit review to GitHub…  #" + number()}</b>
+                  <span style={{ fg: muted() }}> Preview before posting</span>
+                </text>
+              )}
+            </Show>
             <Show when={outcome() && outcome() !== "succeeded"}>
               <text fg={theme().text.feedback.warning.base} truncate>
                 {warningText()}
@@ -876,14 +894,14 @@ export function reviewNotes(p: Input) {
                 Delivery unknown · Check chat first, then :accepted or :unsent
               </text>
             </Show>
-            <Show when={outcome() || !saved().length}>
+            <Show when={outcome() || (!saved().length && !reviewPR())}>
               <text fg={muted()} truncate>
                 <Show when={outcome()}>
                   <span style={{ fg: testIssue() ? theme().text.feedback.warning.base : accent() }}>
                     {"T Tests · " + (testIssue() || "Agent reported passes")}
                   </span>
                 </Show>
-                {!saved().length ? (outcome() ? "   " : "") + "Nothing to send" : ""}
+                {!saved().length && !reviewPR() ? (outcome() ? "   " : "") + "Nothing to send" : ""}
               </text>
             </Show>
             <Index each={list().slice(first(), first() + rows())}>
@@ -937,7 +955,9 @@ export function reviewNotes(p: Input) {
               </text>
             </Show>
             <text fg={muted()} truncate>
-              Enter Visit · t Thread · c Reply · z Resolve · P Preview · ? Help
+              {list().length
+                ? "Enter Visit · t Thread · c Reply · z Resolve · P Preview · ? Help"
+                : "Esc Back · ? Help"}
             </text>
             <Show when={saved().length && !book().attempt && !busy()}>
               <text fg={accent2()} onMouseDown={() => submit()}>
@@ -1052,7 +1072,6 @@ export function reviewNotes(p: Input) {
     quote,
     quick: (q: Discussion) => quote(q, undefined, true),
     thread,
-    activeFixes: createMemo(() => activeFixes(book())),
     inline: createMemo(() => {
       const items = notes().get(p.change()?.file ?? "") ?? []
       return items.flatMap((n): Note[] => {

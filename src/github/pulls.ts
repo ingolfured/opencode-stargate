@@ -364,12 +364,21 @@ export class PullChoiceRequired extends Error {}
 // worktree and revision, and keep switching between a few PRs inexpensive.
 type Snapshot = { time: number; view: Comparison & { pull: Pull } }
 const recent = new Map<string, Snapshot>()
+const unmatched = new Map<string, number>()
 // Checks and discussion can finish after a write has invalidated the view.
 let viewGeneration = 0
 const lifetime = 3600000
 export function invalidateViews() {
   viewGeneration++
   recent.clear()
+  unmatched.clear()
+}
+
+// A single panel can take over its branch preview while metadata is still loading.
+// Never share partially loaded views between panels or across credentials.
+export type BranchLookup = {
+  controller: AbortController
+  ready?: { key: string; generation: number; until: number; view: Comparison }
 }
 
 export async function github(
@@ -379,6 +388,7 @@ export async function github(
   onUpdate?: (original: Pull, updated: Pull) => void,
   reopen = false,
   status?: AuthStatus,
+  lookup?: BranchLookup,
 ): Promise<Comparison> {
   const slug = await remote(repo, signal)
   const client = await api(slug, signal, undefined, true, status)
@@ -391,7 +401,23 @@ export async function github(
     repo.head,
     chosen,
   ])
+  const generation = viewGeneration
+  const background = lookup?.controller.signal === signal
+  if (lookup?.ready && !background) {
+    const ready = lookup.ready
+    if (
+      reopen &&
+      !lookup.controller.signal.aborted &&
+      ready.generation === generation &&
+      ready.key === key &&
+      ready.until > Date.now()
+    )
+      return ready.view
+    lookup.controller.abort()
+  }
   for (const [id, entry] of recent) if (Date.now() - entry.time >= lifetime) recent.delete(id)
+  if (background && reopen && (unmatched.get(key) ?? 0) > Date.now())
+    throw new PullChoiceRequired("No single PR for this branch")
   const saved = recent.get(key)
   function cached(snapshot: Snapshot, retryAt?: number) {
     const { view, time } = snapshot
@@ -403,9 +429,16 @@ export async function github(
   )
     return cached(saved, client.until())
   try {
-    return await loadPull(repo, chosen, signal, slug, client, key, saved, onUpdate)
+    const view = await loadPull(repo, chosen, signal, slug, client, key, saved, onUpdate)
+    if (lookup && background) lookup.ready = { key, generation, until: Date.now() + 30000, view }
+    unmatched.delete(key)
+    return view
   } catch (e) {
     signal.throwIfAborted()
+    if (background && e instanceof PullChoiceRequired) {
+      if (unmatched.size >= 32) unmatched.delete(unmatched.keys().next().value!)
+      unmatched.set(key, Date.now() + 30000)
+    }
     if (saved && recent.get(key) === saved && e instanceof RateLimit) return cached(saved, e.until)
     if (recent.get(key) === saved) recent.delete(key)
     throw e

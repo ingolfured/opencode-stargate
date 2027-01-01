@@ -6,13 +6,19 @@ import { sourceColumn, identifierAt, wrapOffset } from "../common/navigation.js"
 import { lineHistory } from "../git/inspect.js"
 import { linkFile, mergeBase, prLink } from "../github/investigate.js"
 import { accountInfo } from "../github/login.js"
-import { commitFiles } from "../github/pulls.js"
 import { agentPrompt } from "../common/prompt.js"
 import { pullSource } from "./feedback.js"
 import { workflows } from "./workflows.js"
 import { symbolPeek } from "../common/peek.js"
 import { target as symbolTarget } from "./symbols.js"
-import { github, PullChoiceRequired, pullNumber, remote } from "../github/pulls.js"
+import {
+  type BranchLookup,
+  commitFiles,
+  github,
+  PullChoiceRequired,
+  pullNumber,
+  remote,
+} from "../github/pulls.js"
 import { githubLogin } from "./login.js"
 import { pullPicker } from "./picker.js"
 import { fitHints, type Pane } from "../common/help.js"
@@ -121,7 +127,9 @@ const help = [
   "M               Markdown · rendered changes / source diff",
   "f               Toggle patch and full file",
   "v               Toggle split and unified where wide enough",
-  "d               Diff source · g GitHub PR · f local PR fixes",
+  "d               Diff source · a Local · p Published PR · g PR picker",
+  "S               Review the published PR · local notes stay private",
+  "d then f        Local fixes since PR feedback",
   "d then c        Check a commit prompt for local changes",
   "B               Search local and remote branches",
   "r               Refresh files and fetch configured remotes",
@@ -133,8 +141,7 @@ const help = [
   "gg / G          First / last row",
   ":layout auto    Choose layout by available width",
   "Alt+E           Switch to Explorer",
-  "Alt+R / /sgr    Toggle local Review",
-  "Alt+G / /sgg    Current PR or picker · d g to switch",
+  "Alt+R / /sgr    Toggle Review · /sgg opens the PR picker",
   "Esc / :q        Back one level / exit Review",
   "Ctrl+C          Dismiss a menu or stay in Review",
 ]
@@ -188,6 +195,7 @@ export function Review({
   const [layout, setLayout] = createSignal<Layout>(untrack(() => prefs.layout))
   const [repo, setRepo] = createSignal<Repo>()
   const [state, setState] = createSignal<Comparison>()
+  let openPicker = startGithub && !linkedPR
   const [scope, setScope] = createSignal<Scope>(startGithub ? "github" : "branch")
   const [signedIn, auth] = createSignal<boolean>()
   const remoteView = () => scope() === "github"
@@ -203,12 +211,71 @@ export function Review({
     const s = state()
     return s?.pull ? { ...s, pull: pull() } : s
   })
+  // GitHub context is for display only. Only an explicit source switch
+  // may change the selected patch, the review book or public line anchors.
+  const [related, setRelated] = createSignal<Comparison>()
+  const context = createMemo(() => {
+    const pr = related()?.pull,
+      update = extra()
+    return pull() ?? (update && update.original === pr ? update.updated : pr)
+  })
+  const [revision, rediscover] = createSignal(0)
+  const lookup = createMemo(() => {
+    const s = state()
+    if (!s || s.scope !== "branch" || s.branch.startsWith("detached ") || !s.head) return
+    return JSON.stringify([s.root, s.remote, s.branch, s.head, s.upstream?.name, revision()])
+  })
+  let forceLookup = false
+  let branchLookup: BranchLookup | undefined
+  createEffect(() => {
+    const key = lookup()
+    setRelated(undefined)
+    if (!key) return
+    const info = untrack(repo)!
+    const request = { controller: new AbortController() }
+    branchLookup = request
+    const { signal } = request.controller
+    // Let the first patch paint. Re-reading the worktree on a file event
+    // shouldn't restart a pending request for the same branch.
+    const timer = setTimeout(() => {
+      void github(
+        info,
+        undefined,
+        signal,
+        (original, updated) => {
+          if (!signal.aborted) setExtra({ original, updated })
+        },
+        !forceLookup,
+        auth,
+        request,
+      ).then(
+        (s) => {
+          if (!signal.aborted && s.pull?.sameRepo && !["Closed", "Merged"].includes(s.pull.merge))
+            setRelated(s)
+        },
+        () => {
+          /* Optional context. Explicit PR requests report errors. */
+        },
+      )
+      forceLookup = false
+    }, 80)
+    onCleanup(() => {
+      clearTimeout(timer)
+      if (branchLookup === request) {
+        branchLookup = undefined
+        request.controller.abort()
+      }
+    })
+  })
+  function retryLookup() {
+    forceLookup = true
+    rediscover((n) => n + 1)
+  }
   const [branchNotes, setBranchNotes] = createSignal(0)
   let pullID: number | undefined
   let requestedFixes: PullRef | undefined
   const [linked, setLinked] = createSignal<PullRef>()
   const [hasSnapshot, setHasSnapshot] = createSignal(false)
-  const [autoLinked, setAutoLinked] = createSignal(false)
   let pendingLine: Pick<Discussion, "side" | "line" | "path"> | undefined
   let discussionScroll: ScrollBoxRenderable | undefined
   const [override, setOverride] = createSignal("")
@@ -259,7 +326,7 @@ export function Review({
     files: ["Type a path to filter changes", "↑↓  Choose a file · Enter opens it", "Ctrl+W  Clear filter"],
     source: [
       "↑↓  Choose source · Enter opens it",
-      "g  GitHub PR · f  Local PR fixes",
+      "a  Local · p  Published · g  PR picker · f  Local PR fixes",
       "c  Check a commit prompt when there are changes",
       "More…  Other comparisons · B  Change base",
     ],
@@ -293,7 +360,8 @@ export function Review({
       height() -
         4 -
         (asking() ? 3 : 1) -
-        (pull() || dirty() ? 1 : 0) -
+        (context() ? 1 : 0) -
+        (dirty() ? 1 : 0) -
         (state() && feedback.warningText() ? 1 : 0),
     )
   const files = createMemo(() => {
@@ -303,8 +371,21 @@ export function Review({
     return all.filter((f) => paths.has(f.file))
   })
   const totals = createMemo(() => files().reduce((n, f) => [n[0] + f.additions, n[1] + f.deletions], [0, 0]))
-  const sections = () => (state()?.pull && !unseen() ? pageRows : [])
-  const tree = createMemo(() => [...sections(), ...reviewRows(files(), collapsed())])
+  const sections = createMemo(() => (context() && !unseen() ? pageRows : []))
+  const published = createMemo(() => new Map(related()?.files.map((f) => [f.file, f])))
+  function localBadge(row: ReviewRow) {
+    const f = row.change
+    if (!related() || !f) return
+    const pr = published().get(f.file)
+    if (!pr) return "local"
+    if (f.onDisk) return "+local"
+    // Compare the Git blob IDs already supplied by both diffs. An agent
+    // may have committed another edit to an existing PR file without pushing.
+    if (f.status === "D" || pr.status === "D") return f.status === pr.status ? undefined : "differs"
+    if (f.newID && pr.newID && f.newID !== pr.newID) return "differs"
+  }
+  const paths = createMemo(() => reviewRows(files(), collapsed()))
+  const tree = createMemo(() => [...sections(), ...paths()])
   const fileRows = () => Math.max(1, rows() - (sections().length ? 4 : 0))
   const index = createMemo(() =>
     Math.max(
@@ -313,7 +394,7 @@ export function Review({
     ),
   )
   const row = () => tree()[index()]
-  const change = () => row()?.change
+  const change = createMemo(() => row()?.change)
   const page = createMemo(() => row()?.page)
   // Expanding the prompt costs two rows. Keep the line being discussed
   // in view, including on terminals that fit only one pane above the prompt.
@@ -429,6 +510,8 @@ export function Review({
     sessionDir,
     height,
     state: reviewState,
+    prNumber: () => context()?.number,
+    openGitHubReview,
     change,
     preview,
     reading,
@@ -455,13 +538,13 @@ export function Review({
   const pages = pullPages({
     ctx,
     syntax,
-    pull,
-    state,
+    pull: context,
+    state: () => related() ?? state(),
     page,
     reading,
     focus,
     rows,
-    blocked: () => !!(locked() || menu() || refreshingPR()),
+    blocked: () => !!(related() || locked() || menu() || refreshingPR()),
     quote: feedback.quote,
     context: conversationMenu,
     actions: actions.open,
@@ -576,6 +659,7 @@ export function Review({
     moveLine(i)
   }
   let restoreColors: (() => void)[] = []
+  let scrolledNote = false
   function paint(reveal: boolean) {
     for (const undo of restoreColors) undo()
     restoreColors = []
@@ -626,11 +710,13 @@ export function Review({
         const bottom = box && !box.isDestroyed ? box.y + box.height - scroll.y : pos + 1
         // Reveal the annotation together with its source whenever both fit.
         const by = Math.min(pos, Math.max(0, bottom + (box ? 2 : 0) - scroll.height))
-        if (by) scroll.scrollBy(by)
+        // A late highlight pass must not undo Page Down in a long note.
+        if (by && !scrolledNote) scroll.scrollBy(by)
       }
     }
   }
   createEffect(() => {
+    scrolledNote = false
     const selected = line()
     const showCursor = showReader()
     const md = documentMode()
@@ -699,12 +785,31 @@ export function Review({
     if (reason !== "checking")
       retryTimer = setTimeout(() => void refresh(), reason === "running" || reason === "queued" ? 2000 : 5000)
   }
-  async function refresh(fetch?: "open" | "force", preferred?: string, acknowledge = false) {
+  type PRIntent = { path?: string; submit?: boolean; expected?: PullRef; lookup?: BranchLookup }
+  function openGitHubReview() {
+    if (pull()) publishing.summary()
+    else openPublished(current(), true)
+  }
+  function openPublished(path?: string, submit = false) {
+    const expected = related()?.pull
+    // Transfer ownership of pending checks and discussion to the published view.
+    const lookup = expected ? branchLookup : undefined
+    if (lookup) branchLookup = undefined
+    changeSource("github", undefined, undefined, { path, submit, expected, lookup })
+  }
+  async function refresh(
+    fetch?: "open" | "force",
+    preferred?: string,
+    acknowledge = false,
+    intent?: PRIntent,
+  ) {
     if (feedback.defer()) return
     clearTimeout(retryTimer)
     remember()
     loadJob?.abort()
     const { signal } = (loadJob = new AbortController())
+    const handoff = intent?.lookup
+    if (handoff) signal.addEventListener("abort", () => handoff.controller.abort(), { once: true })
     setLoading(true)
     setError("")
     let mode = scope()
@@ -712,6 +817,11 @@ export function Review({
       if (session && ctx.data.session.status(session) === "running") return pause("running")
       let info = await repository(base, signal)
       if (signal.aborted) return
+      if (openPicker) {
+        openPicker = false
+        setRepo(info)
+        return dialog("pull", true)
+      }
       let remoteState: Comparison | undefined
       if (mode === "github") {
         // A waiting prompt can take minutes. Poll OpenCode, never GitHub,
@@ -744,8 +854,15 @@ export function Review({
           },
           fetch === "open",
           auth,
+          handoff,
         )
         if (signal.aborted) return
+        const expected = intent?.expected
+        if (
+          expected &&
+          (remoteState.pull?.slug !== expected.slug || remoteState.pull.number !== expected.number)
+        )
+          throw Error("Branch PR changed · d g to choose")
         info = remoteState
       }
       let saved = await feedback.restore(info)
@@ -763,7 +880,6 @@ export function Review({
         if (signal.aborted || feedback.defer()) return
         setHasSnapshot(!!branch?.snapshot)
         setLinked(here ? { slug, number } : undefined)
-        setAutoLinked(!branch?.attempt && branch?.link?.slug === slug && branch.link.number === number)
       } else {
         setHasSnapshot(!!saved.snapshot)
         setLinked(saved.link)
@@ -861,6 +977,10 @@ export function Review({
         select(picked?.path ?? "")
         if (!picked?.change && !asking()) focus(false)
       })
+      if (result.pull && intent && !locked() && !menu() && !asking()) {
+        if (intent.submit) publishing.summary()
+        else if (page() && intent.path) focus(true)
+      }
     } catch (e) {
       if (!signal.aborted) {
         if (watching && waiting()) pause("unavailable")
@@ -1181,6 +1301,7 @@ export function Review({
   const login = githubLogin(ctx, () => {
     auth(true)
     if (menu() === "pull") picker.reload()
+    else if (!remoteView()) retryLookup()
     if (remoteView() && (menu() !== "pull" || state()?.pull)) void refresh("force")
     notice("Signed in to GitHub")
   })
@@ -1192,7 +1313,7 @@ export function Review({
     !waiting() &&
     !locked() &&
     !menuHelp() &&
-    (menu() === "pull" || (remoteView() && !menu() && !asking() && visual() === undefined))
+    (menu() === "pull" || ((remoteView() || !!related()) && !menu() && !asking() && visual() === undefined))
   const signIn = { name: "Sign in to GitHub", run: login.start }
   const accountTitle = "GitHub account & limits"
   function showAccount() {
@@ -1224,7 +1345,7 @@ export function Review({
     "C / R           Private agent note / review for OpenCode",
     "d then g        Choose another PR · #number or URL",
     "t               Read GitHub discussion · c quote privately",
-    "Alt+R           Local review · follows unfinished PR fixes",
+    "Alt+R           Close Review · d a returns to local changes",
     "d then f        Revisit saved fixes, even after resolving",
     "r               Reload the PR from GitHub",
     ...help.filter(
@@ -1297,7 +1418,8 @@ export function Review({
     choice()
     if (discussionScroll && !discussionScroll.isDestroyed) discussionScroll.scrollTo(0)
   })
-  function changeSource(next: Scope, id?: number, fixes?: PullRef) {
+  function changeSource(next: Scope, id?: number, fixes?: PullRef, intent?: PRIntent) {
+    dialog()
     const here = repo()
     if (here && !fixes && next !== "github") {
       const branch = localID(here)
@@ -1319,7 +1441,7 @@ export function Review({
     fold(new Set<string>())
     showFull(false)
     focus(false)
-    void refresh(next === "github" ? "open" : undefined)
+    void refresh(next === "github" ? "open" : undefined, intent?.path, false, intent)
   }
   let prompting = false
   const commitJob = new AbortController()
@@ -1339,6 +1461,7 @@ export function Review({
     cancelHover()
     seq("")
     say("")
+    if (to === "reader" && page() && related()) return openPublished(row()?.path)
     if (to === "reader" && !page() && !change()) {
       // On a folder or empty comparison, skip the unavailable reader.
       to = asking() ? "tree" : "prompt"
@@ -1358,7 +1481,7 @@ export function Review({
         .catch(() => notice("Use your terminal paste shortcut"))
       return
     }
-    if ((e.meta || e.option) && ["e", "g", "r"].includes(e.name)) {
+    if ((e.meta || e.option) && ["e", "r"].includes(e.name)) {
       if (!e.repeated) toggleMode(e.name)
       return
     }
@@ -1500,7 +1623,7 @@ export function Review({
     const s = reviewState(),
       pr = s?.pull
     if (!s) {
-      if (remoteView()) ui.menu("GitHub", accountActions(), e)
+      ui.menu("GitHub", accountActions(), e)
       return
     }
     if (refreshingPR()) return
@@ -1525,7 +1648,16 @@ export function Review({
       { name: "Private review…", hint: "R", run: () => feedback.summary() },
     )
     if (feedback.thread()) options.push({ name: "Collapse or expand note", run: feedback.toggleThread })
-    if (pr) options.push(...accountActions())
+    const match = related()
+    if (match?.pull) {
+      const pr = match.pull
+      options.push(
+        { name: "Published PR #" + pr.number, hint: "d p", run: () => openPublished() },
+        { name: "Checks and failures", run: () => flow.jobs(match, pr) },
+        { name: "GitHub review…", hint: "S", run: () => openPublished(current(), true) },
+      )
+    }
+    options.push(...accountActions())
     ui.menu(pr ? "PR #" + pr.number : s.branch, options, e)
   }
   function fileMenu(r: ReviewRow, e?: MouseEvent) {
@@ -1717,7 +1849,8 @@ export function Review({
     if (active === "command") {
       const cmd = query().trim()
       dialog()
-      if (cmd === "q" || cmd === (remoteView() ? "sgg" : "sgr")) panel.close()
+      if (cmd === "q" || cmd === "sgr") panel.close()
+      else if (cmd === "sgg") dialog("pull")
       else if (cmd === "review") {
         if (refreshingPR()) return notice("Refreshing GitHub · wait for updated files")
         feedback.summary()
@@ -1728,7 +1861,8 @@ export function Review({
       else notice(":q   :scope   :review   :layout auto")
       return
     }
-    if (active === "files" && query() === (remoteView() ? "sgg" : "sgr")) return panel.close()
+    if (active === "files" && query() === "sgr") return panel.close()
+    if (active === "files" && query() === "sgg") return dialog("pull")
     if (active === "pull") {
       if (picker.authors()) return picker.pickAuthor(value)
       const page = picker.page()
@@ -1783,10 +1917,14 @@ export function Review({
     }
     if (helpKey) return menu() === "help" ? dialog() : setMenuHelp(true)
     if (menu() === "pull" && picker.keypress(key)) return
+    if ((e.meta || e.option) && e.name === "r") {
+      if (!e.repeated) panel.close()
+      return
+    }
     if (menu() === "pull" && initialPicker) {
       if (key === "escape") return panel.close()
       if (e.meta || e.option) {
-        if (!e.repeated && ["e", "g", "r"].includes(e.name)) {
+        if (!e.repeated && e.name === "e") {
           dialog()
           toggleMode(e.name)
         }
@@ -1794,6 +1932,8 @@ export function Review({
       }
     }
     if (sourceMenu()) {
+      if (key === "a") return changeSource("branch")
+      if (key === "p") return openPublished()
       if (key === "f" && linked()) return acceptFixes()
       if (key === "c" && dirty()) return void askCommit()
       if (key === "g") return dialog("pull")
@@ -1843,14 +1983,7 @@ export function Review({
   }
   function toggleMode(name: string) {
     if (name === "e") return switchView()
-    if (name === "g")
-      return remoteView() ? panel.close() : startGithub ? changeSource("github") : switchView("github")
-    if (name === "r") {
-      if (!remoteView()) return panel.close()
-      if (startGithub) return switchView("review")
-      setRepo(undefined)
-      return changeSource("branch")
-    }
+    if (name === "r") return panel.close()
   }
   function onKey(e: KeyEvent) {
     if (prompting || !panel.focused || e.eventType === "release") return
@@ -1904,6 +2037,7 @@ export function Review({
         if (key === "C" || key === "c") return notice("Choose a source line · " + key + " Comment  V Select")
         if (key === "v") return
       }
+      if (page() && related() && (key === "ctrl+o" || key === "menu")) return reviewMenu()
       if (key === "ctrl+right") return peek.forward()
       if (key === "ctrl+k") return reviewMenu()
       if (key === "ctrl+o" || key === "menu") {
@@ -1974,7 +2108,11 @@ export function Review({
       return peek.open(symbolTarget(source, f.file, l), key === "d")
     }
     if (key === "s" && prefix === "g") return dialog("summary")
-    if (page() && pages.key(key, prefix)) return
+    if (page() && related()) {
+      if (["return", "right", "l"].includes(key)) return openPublished(row()?.path)
+      if (["c", "C", "a", " ", "space", "m", "V"].includes(key))
+        return notice("Enter to open the published PR")
+    } else if (page() && pages.key(key, prefix)) return
     if (key === "escape") return reading() ? switchPane("tree") : panel.close()
     if (key === "ctrl+c") return
     if (key === "?" || key === "ctrl+g") return dialog("help")
@@ -1993,7 +2131,8 @@ export function Review({
     }
     if (unseen() && !full() && (!preview() || preview()?.delta) && ["c", "C", "V"].includes(key))
       return notice("u Full patch to comment on original lines")
-    if (pull() && key === "S") return publishing.summary()
+    if (key === "S") return openGitHubReview()
+    if (related() && key === "t") return openPublished("\0Discussion")
     if (pull() && key === "c") return publishing.comment()
     if (key === "R") return feedback.summary()
     if (key === "m") return feedback.mark()
@@ -2034,6 +2173,7 @@ export function Review({
     if (key === "r") {
       if (remoteView() && (loading() || pull()?.loadingDiscussion || pull()?.ci === "loading…"))
         return notice("Already refreshing GitHub…")
+      if (!remoteView()) retryLookup()
       return void refresh("force")
     }
     if (key === "f" && change() && !remoteView() && scope() !== "turn") {
@@ -2066,6 +2206,7 @@ export function Review({
         const note = personal().covered.get(cursor())
         const box = note && note.line === line()?.line && visual() === undefined && noteBoxes.get(note)
         if (box && !box.isDestroyed && box.height >= scroll.height - 1) {
+          scrolledNote = true
           const top = box.y - scroll.y - 1
           const below = top + 1 + box.height - scroll.height
           if (by > 0 && below > 0) return scroll.scrollBy(Math.min(by, below))
@@ -2145,7 +2286,7 @@ export function Review({
       return (
         "↑↓ Choose PR  Enter Read  Ctrl+F " + (picker.online() ? "Fuzzy" : "GitHub search") + "  Ctrl+W Reset"
       )
-    if (sourceMenu()) return "↑↓ Move  Enter Choose  g GitHub PR" + (linked() ? "  f Local fixes" : "")
+    if (sourceMenu()) return "a Local  p Published  g GitHub PR" + (linked() ? "  f Local fixes" : "")
     if (menu() === "discussion")
       return "j/k Move  a Actions  Space Agent  R Review  c Quote privately  Enter Jump"
     if (menu() === "help" || menu() === "summary") return "↑↓ Scroll"
@@ -2155,7 +2296,7 @@ export function Review({
         (session ? "Enter Send & close" : "Enter Start new session") +
         "  Esc Tree  Shift+Tab Read  Ctrl+V Paste"
       )
-    if (page()) return pages.hints()
+    if (page()) return related() ? "Enter Open published PR  S Review  d g Other PRs" : pages.hints()
     if (visual() !== undefined)
       return pull() ? "j/k Select  c GitHub  C Private  Esc Cancel" : "j/k Select  c Comment  Esc Cancel"
     if (documentMode())
@@ -2174,9 +2315,9 @@ export function Review({
         : narrow()
           ? "c GitHub  S Review  C Private  t Discuss"
           : linked()
-            ? (autoLinked() && feedback.activeFixes() ? "Alt+R" : "d f") +
-              " Local fixes  t Discussion  c GitHub  S Review  C Private  R Agent"
+            ? "d f Local fixes  t Discussion  c GitHub  S Review  C Private  R Agent"
             : "c GitHub  S Review  m Viewed  u Unseen  t Discussion  C Private  R Agent  d Source"
+    if (related() && !reading()) return "Enter Read  c Private  S GitHub review  d p Published  d g PRs"
     if (narrow()) return reading() ? "n/p File  f Toggle" : "Enter Read  d Source  B Base"
     if (reading())
       return full()
@@ -2406,7 +2547,7 @@ export function Review({
           {" ⚠ " + state()!.local + " uncommitted · d c  Ask agent to commit…"}
         </text>
       </Show>
-      <Show when={pull()}>
+      <Show when={context()}>
         {(p) => (
           <box
             height={1}
@@ -2415,17 +2556,24 @@ export function Review({
             flexDirection="row"
             gap={2}
             onMouseDown={() => {
-              if (!locked() && !menu() && !refreshingPR()) dialog("summary")
+              if (!locked() && !menu() && !refreshingPR())
+                return related() ? openPublished() : dialog("summary")
             }}
           >
             <box flexGrow={1} minWidth={0}>
               <text truncate fg={muted()}>
                 {"@" +
                   p().author +
-                  (panel.width >= 96 ? "   " + p().branch + " → " : "  into ") +
-                  state()?.base}
+                  (related()
+                    ? "  " + p().title
+                    : (panel.width >= 96 ? "   " + p().branch + " → " : "  into ") + state()?.base)}
               </text>
             </box>
+            <Show when={related()}>
+              <text fg={accent()}>
+                {p().head === state()?.head ? "d p Published" : "Different HEAD · d p"}
+              </text>
+            </Show>
             <Show when={p().incomplete.length > 0}>
               <text fg={theme().text.feedback.warning.base}>Partial · gs</text>
             </Show>
@@ -2437,7 +2585,8 @@ export function Review({
                 fg={theme().text.feedback.warning.base}
                 onMouseDown={(e) => {
                   e.stopPropagation()
-                  if (!locked() && !menu() && !refreshingPR()) dialog("discussion")
+                  if (!locked() && !menu() && !refreshingPR())
+                    return related() ? openPublished("\0Discussion") : dialog("discussion")
                 }}
               >
                 {p().unresolved + (p().unresolved === 1 ? " open thread" : " open threads")}
@@ -2480,7 +2629,7 @@ export function Review({
           >
             <Show when={sections().length > 0}>
               <text height={1} flexShrink={0} fg={page() && pane() === "tree" ? accent() : muted()}>
-                <b> PULL REQUEST</b>
+                <b>{" PULL REQUEST" + (related() ? " #" + context()?.number : "")}</b>
               </text>
               <For each={sections()}>
                 {(r) => (
@@ -2494,6 +2643,7 @@ export function Review({
                       if (menu() || locked() || visual() !== undefined) return
                       if (e.button === 2) return reviewMenu(e)
                       if (e.button !== 0) return
+                      if (related()) return openPublished(r.path)
                       select(r.path)
                       focus(narrow())
                     }}
@@ -2503,11 +2653,11 @@ export function Review({
                     <box flexGrow={1} />
                     <text fg={muted()}>
                       {r.page === "Discussion"
-                        ? pull()?.loadingDiscussion
+                        ? context()?.loadingDiscussion
                           ? "…"
                           : discussion().length
                         : r.page === "Commits"
-                          ? (pull()?.commitCount ?? pages.commits()?.length ?? "")
+                          ? (context()?.commitCount ?? pages.commits()?.length ?? "")
                           : ""}
                     </text>
                   </box>
@@ -2552,6 +2702,9 @@ export function Review({
                         {(r().change ? "" : collapsed().has(r().path) ? "▶ " : "▼ ") + label(r().name)}
                       </text>
                     </box>
+                    <Show when={localBadge(r())}>
+                      {(badge) => <text fg={theme().text.feedback.warning.base}>{badge()}</text>}
+                    </Show>
                     <Show when={counts().get(r().path)?.size}>
                       <text fg={theme().syntax.keyword}>{"●" + counts().get(r().path)!.size}</text>
                     </Show>

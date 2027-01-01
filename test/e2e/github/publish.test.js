@@ -3,17 +3,16 @@ import assert from "node:assert/strict"
 import { join } from "node:path"
 import { writeFile } from "node:fs/promises"
 import { fixture, terminal } from "../../support/terminal.js"
-import { setupPR } from "../../support/github.js"
+import { setupPR, openPR } from "../../support/github.js"
 
-const altG = "\x1bg",
-  esc = "\x1b",
+const esc = "\x1b",
   f2 = "\x1bOQ"
 async function open(t) {
   const box = await fixture(t, { receiver: true, startHome: true })
   const data = await setupPR(box)
   const start = async () => {
     const ui = await terminal(t, box, 110, 26)
-    await ui.press(altG, /timeout = 750/)
+    await openPR(ui, /timeout = 750/)
     return ui
   }
   return {
@@ -143,8 +142,8 @@ test("file drafts can be edited, removed and recovered safely when a response is
 
 test("a new push blocks submission until the user rechecks unchanged lines and previews again", async (t) => {
   const { box, data, ui, update } = await open(t)
-  await ui.press(altG, /Ask anything/)
-  await ui.press(altG, /timeout = 750/)
+  await ui.press("\x1br", /Ask anything/)
+  await openPR(ui, /timeout = 750/)
   await ui.press("\rc", /old 1/)
   await ui.press("Can we keep this?" + f2, /1 draft/)
   await ui.press("S", /1 GitHub draft/)
@@ -182,7 +181,7 @@ test("finishing the last file opens the GitHub review and a slow account check i
   await ui.press(esc, (s) => s.includes("b Add a summary") && !s.includes("Checking account"))
   await none(box)
   await ui.press(esc, (s) => !s.includes("b Add a summary"))
-  await ui.press(altG, /Ask anything/)
+  await ui.press("\x1br", /Ask anything/)
 })
 
 test("choosing a verdict prompts only for missing text and never posts from the editor", async (t) => {

@@ -1488,9 +1488,8 @@ export function Workspace({
       if (!e.repeated) leave()
       return
     }
-    if (isToggleKey(e, "r") || isToggleKey(e, "g")) {
-      if (!e.repeated && !overlay() && !help() && mode() !== "prompt" && !busy())
-        switchView(e.name === "g" ? "github" : "review")
+    if (isToggleKey(e, "r")) {
+      if (!e.repeated && !overlay() && !help() && mode() !== "prompt" && !busy()) switchView("review")
       return
     }
     const ch = character(e)

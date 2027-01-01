@@ -44,7 +44,7 @@ PR and historical source uses the selected Git revision where available. **Patch
 
 ## Review a colleague's PR
 
-Open **Alt+G**. Pick a PR if prompted. Read the description, discussion, commits and changed files in one tree. Press **Ctrl+K** for review-wide actions. Right-click or use **Ctrl+O** for the current file, patch line, commit or discussion entry. In the PR picker use **Ctrl+K** on a result.
+Open **Alt+R**. Choose **d p** for this branch’s published patch or **d g** to browse PRs. Read the description, discussion, commits and changed files in one tree. Press **Ctrl+K** for review-wide actions. Right-click or use **Ctrl+O** for the current file, patch line, commit or discussion entry. In the PR picker use **Ctrl+K** on a result.
 
 - **Since last visit** compares files, comments and status with the last complete visit. It saves local fingerprints for up to 12 PRs and tracks up to 500 files and 500 messages per PR. Partial results are labelled.
 - **Checks and failures** puts failing runs first. Open an annotation to see the tested source, copy a permanent link or go back to the job. For a matching Actions job you can request error lines and the log tail. The reader stops at 2 MiB and labels a partial log. **Ask privately** opens an editable prompt with a bounded excerpt. Check for sensitive text before sending. [Check annotations](https://docs.github.com/en/rest/checks/runs) · [Actions job logs](https://docs.github.com/en/rest/actions/workflow-jobs)
@@ -57,7 +57,7 @@ On a PR patch, **c** drafts a GitHub comment and **C** creates a private note. U
 
 Select discussion entries with **Space**. Use **Ctrl+O** to inspect a changed quote and update it without losing your instructions. Review the private request before sending. Wait for the entire agent turn, including retries. Use **Alt+R** for the resulting local fixes and **Ctrl+K → Agent test results** to inspect reported commands, outcomes and file locations. A missing report tells you nothing about whether the tests pass.
 
-After pushing separately, refresh **Alt+G** with **r**. If a squash changed the cited commit, choose **Ctrl+O → Replace cited commit** on the original discussion entry. Inspect the published patch and confirm the replacement. This updates a local draft. Check the wording and preview the reply again. Replying, resolving a private note and resolving a GitHub thread remain independent actions.
+After pushing separately, refresh the published diff with **r**. If a squash changed the cited commit, choose **Ctrl+O → Replace cited commit** on the original discussion entry. Inspect the published patch and confirm the replacement. This updates a local draft. Check the wording and preview the reply again. Replying, resolving a private note and resolving a GitHub thread remain independent actions.
 
 ## Prepare a pull request
 

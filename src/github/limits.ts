@@ -11,7 +11,7 @@ export class RateLimit extends Error {
     super(
       "GitHub rate limit · retry after " +
         new Date(until).toTimeString().slice(0, 8) +
-        " · Alt+R local review" +
+        " · d a local changes" +
         (anonymous ? " · Anonymous" : ""),
     )
   }

@@ -18,11 +18,11 @@ opencode plugin add opencode-stargate@next
 
 Start `opencode` in your project and press **Alt+E** to browse files. You can do this before sending your first message.
 
-| Open from an empty prompt | What you can do                                                                   |
-| ------------------------- | --------------------------------------------------------------------------------- |
-| **Alt+E** or `/sge`       | Browse files, preview Markdown, search and edit in Vim                            |
-| **Alt+R** or `/sgr`       | Review commits and uncommitted changes together, then send comments to your agent |
-| **Alt+G** or `/sgg`       | Review a GitHub pull request and draft feedback                                   |
+| Open from an empty prompt | What you can do                                        |
+| ------------------------- | ------------------------------------------------------ |
+| **Alt+E** or `/sge`       | Browse files, preview Markdown, search and edit in Vim |
+| **Alt+R** or `/sgr`       | Review local changes and the associated GitHub PR      |
+| `/sgg`                    | Open the PR picker directly                            |
 
 Press **?** for shortcuts, **Ctrl+G** while typing or **Esc** to go back. Features and shortcuts, especially GitHub review, may change. OpenCode’s own `/diff` stays available.
 
@@ -32,7 +32,7 @@ Press **?** for shortcuts, **Ctrl+G** while typing or **Esc** to go back. Featur
 
 Git powers branch review, ripgrep (`rg`) powers search and Vim enables editing. File browsing works without them. See the [installation guide](documentation/installation.md#from-npm) to check for updates, pin a version or uninstall.
 
-**GitHub sign-in (development build)** · Press **Alt+G** in a GitHub repository. If you see **Signed out**, click **Sign in** or choose **Ctrl+K → Sign in to GitHub**. Press **y** to copy the one-time code and **Enter** to open GitHub. Approve GitHub CLI in the browser. Your PR or search refreshes automatically. Public PRs remain readable without signing in, subject to GitHub’s anonymous limits. [Setup and troubleshooting](documentation/github.md#sign-in-from-opencode)
+**GitHub sign-in (development build)** · Open **Alt+R → Ctrl+K** in a GitHub repository. If you see **Signed out**, click **Sign in** or choose **Ctrl+K → Sign in to GitHub**. Press **y** to copy the one-time code and **Enter** to open GitHub. Approve GitHub CLI in the browser. Your PR or search refreshes automatically. Public PRs remain readable without signing in, subject to GitHub’s anonymous limits. [Setup and troubleshooting](documentation/github.md#sign-in-from-opencode)
 
 ## Try it
 
@@ -50,7 +50,7 @@ Try this short walkthrough.
 
 ### Review a branch
 
-Press **Alt+R** or type **/sgr** at an empty OpenCode prompt on Home or in a local session. The tree lists only changed files. Move with `j/k` to preview each patch. Green lines were added and red lines were removed. Git-detected renames appear once with both paths above the patch.
+Press **Alt+R** or type **/sgr** at an empty OpenCode prompt on Home or in a local session. Local changes appear first. On a GitHub.com branch, Review looks for one open PR in the background. It adds the description, discussion, commits and check status without moving your selection. A file marked **local** is absent from the PR diff. **+local** flags uncommitted work on a PR file. **differs** marks a different committed version, including an agent’s unpushed edits. Move with `j/k` to preview each patch. Green lines were added and red lines were removed. Git-detected renames appear once with both paths above the patch.
 
 **All** compares the point where your branch diverged from `origin/master` with the files on disk. It includes commits, staged and unstaged edits and new files that Git hasn’t ignored. You can still review a branch after the agent commits everything. If a staged edit was overwritten, use **Staged** to inspect that version separately.
 
@@ -67,11 +67,11 @@ Stargate falls back to the remote’s default branch when `origin/master` is mis
 | `u`                  | Show only remaining files, comparing each with its last viewed version where available. Press again for the full comparison. |
 | `gs`, `r`            | Inspect upstream and base counts, or refresh and fetch                                                                       |
 | `?`, `Alt+E`         | Show shortcuts or switch to Explorer                                                                                         |
-| `Esc`, `Alt+R`       | Back one level or leave Review from the tree. Alt+R toggles local Review                                                     |
+| `Esc`, `Alt+R`       | Back one level or leave Review from the tree. Alt+R toggles Review                                                           |
 
 Press `d` for **All changes**, **GitHub PR** or **More**. Local PR fixes appear when available. **More** includes Committed, Uncommitted, Staged and the base branch. Last turn requires a session and Since last review requires a saved checkpoint.
 
-In local and GitHub Review, press `Tab` from the reader to ask OpenCode a private question. `Enter` sends only your text and opens the conversation. `Esc` keeps the draft and returns to the tree. Review notes and GitHub comments stay separate.
+In Review, press `Tab` from the reader to ask OpenCode a private question. `Enter` sends only your text and opens the conversation. `Esc` keeps the draft and returns to the tree. Review notes and GitHub comments stay separate.
 
 If Review shows an uncommitted changes warning, click it or press `d c` to edit a suggested commit request. Enter sends the prompt to the agent, Esc cancels. Stargate leaves Git untouched.
 
@@ -79,7 +79,9 @@ Review limits comparisons to 10,000 changed paths. Very long lines and patches o
 
 ### Review a GitHub pull request
 
-Press **Alt+G** or **/sgg** to open the current branch’s PR. If there’s no single match, the PR picker opens automatically. Use **d** then **g** to switch PRs.
+In **Alt+R**, press **Enter** on a PR page or **d p** to review the published patch. **S** opens the GitHub review form. Only the final confirmation posts anything. Use **d a** for the local branch, **d g** to choose another PR or **/sgg** to open the picker from chat. **Alt+R** closes either view.
+
+On the local diff, **c** leaves a private note. On the published patch, **c** drafts a GitHub comment. **C** is always private. Local notes and line selections never turn into GitHub drafts.
 
 The tree starts with **Description.md**, **Discussion** and **Commits**. The commit list loads in the background. On the description, press `m` to switch between rendered Markdown and source, `t` for discussion or `n` to jump straight to the first changed file.
 
