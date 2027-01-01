@@ -13,10 +13,16 @@ updates:
     schedule:
       interval: "weekly"
     groups:
-      # Keep major upgrades separate so a compiler change cannot block a UI fix.
       routine-packages:
+        applies-to: "version-updates"
         patterns:
           - "*"
-        update-types:
-          - "minor"
-          - "patch"
+    # Revisit Babel majors when babel-preset-solid and its JSX plugin support Babel 8.
+    # Revisit Solid majors when @opentui/solid and babel-preset-solid support Solid 2.
+    ignore:
+      - dependency-name: "@babel/core"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@babel/preset-typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "solid-js"
+        update-types: ["version-update:semver-major"]

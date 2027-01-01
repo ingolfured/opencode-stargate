@@ -34,8 +34,8 @@
   "devDependencies": {
     "@babel/core": "7.29.21",
     "@babel/preset-typescript": "7.29.17",
-    "@opencode/plugin": "2.6.7",
-    "@opencode/theme": "2.6.7",
+    "@opencode/plugin": "2.7.0",
+    "@opencode/theme": "2.7.0",
     "@opentui/core": "0.9.19",
     "@opentui/solid": "0.9.19",
     "@types/node": "26.6.12",
@@ -45,13 +45,13 @@
     "oxlint": "1.100.0",
     "prettier": "3.10.3",
     "solid-js": "1.9.21",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   },
   "overrides": {
     "@opencode/util": {
-      "glob": "15.0.17",
-      "minimatch": "11.0.28",
-      "tar": "8.2.3"
+      "glob": "15.0.21",
+      "minimatch": "11.0.33",
+      "tar": "8.2.4"
     },
     "babel-plugin-jsx-dom-expressions": {
       "parse5": "8.1.1"
