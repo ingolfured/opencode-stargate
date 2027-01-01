@@ -1,3 +1,4 @@
+import { agentPrompt } from "../common/prompt.js"
 import { actions as contextActions } from "../common/actions.js"
 import { filePosition, identifierAt, sourceColumn, wrapOffset } from "../common/navigation.js"
 import { treeActions } from "./context.js"
@@ -17,7 +18,6 @@ import type {
   KeyEvent,
   PasteEvent,
   EmbeddedTerminalRenderable,
-  TextareaRenderable,
   CodeRenderable,
   ScrollBoxRenderable,
   SimpleHighlight,
@@ -80,16 +80,7 @@ import { hasThumbnail, previewImages, type Thumbnail } from "./thumbnail.js"
 import { history } from "./organize.js"
 import { places } from "./places.js"
 import { treeState, type Nav } from "./tree.js"
-import {
-  type Props,
-  locationFor,
-  isToggleKey,
-  copy,
-  paste,
-  submit,
-  homeSender,
-  openInDefaultApp,
-} from "../common/host.js"
+import { type Props, locationFor, isToggleKey, copy, paste, openInDefaultApp } from "../common/host.js"
 import {
   fuzzy,
   matches,
@@ -105,8 +96,6 @@ import { fitHints, hints, type Pane, type Picker } from "../common/help.js"
 
 type LargeSyntax = { file: Source; tokens: SimpleHighlight[]; offsets: number[] }
 const deletions = new Map<string, Receipt[]>()
-const drafts = new Map<string, { text: string; paths?: string[] }>()
-const pending = new Set<string>()
 const origin = { row: 0, col: 0 }
 function canRender(file?: Source) {
   return file?.language === "markdown" && !file.partial && renderable(file.display, file.lines.length)
@@ -166,12 +155,15 @@ export function Workspace({
     notice,
   )
   overlays.push(peek.active, ui.active)
-  const [attached, setAttached] = createSignal<string[] | undefined>(drafts.get(id)?.paths)
-  function attach(paths?: string[]) {
-    setAttached(paths)
-    const saved = drafts.get(id)
-    if (saved) saved.paths = paths
-  }
+  const prompt = agentPrompt({
+    ctx,
+    panel,
+    scope: "explorer",
+    sessionDir,
+    notice,
+    prepare: (text) => question(text, base, [...attachments()]),
+  })
+  const { draft, sending, saveDraft, attached, attach } = prompt
   const attachments = () => (mode() === "prompt" && attached() ? new Set(attached()) : marks())
   const [inFolder, restrict] = createSignal<string>()
   function filesMenu(row = tree.current(), point?: MouseEvent) {
@@ -394,13 +386,10 @@ export function Workspace({
   const [name, rename] = createSignal("")
   let undoRequested = false
   const [busy, doing] = createSignal("")
-  const [draft, changeDraft] = createSignal(drafts.get(id)?.text ?? "")
-  const [sending, sendingNow] = createSignal(pending.has(id))
   const [sequence, seq] = createSignal("")
   const [find, remember] = createSignal("")
   const [plain, unstyled] = createSignal(false)
   let editor: EmbeddedTerminalRenderable | undefined
-  let input: TextareaRenderable | undefined
   let code: CodeRenderable | undefined
   let reader: BoxRenderable
   let changedTimer: ReturnType<typeof setTimeout>
@@ -633,7 +622,7 @@ export function Workspace({
           fail("")
           position(dest, !keep && dest.row > 0)
         })
-        if (activate === "edit" && mode() === "reader") void editFile()
+        if (activate === "edit" && mode() === "reader" && !canRender(data)) void editFile()
         if (end)
           void paintPrefix(data, end, openingFrame, c.signal).catch(() => {
             /* Full highlighting remains scheduled. */
@@ -698,7 +687,7 @@ export function Workspace({
     }
     setMode("reader")
     if (item.path !== src()?.path) preview(item.path, { activate: "edit" })
-    else void editFile()
+    else if (!rendered()) void editFile()
   }
   async function openExternally() {
     const file = overlay()
@@ -1045,34 +1034,6 @@ export function Workspace({
     if (!back && mode() === "tree" && marks().size) return setMode("prompt")
     if (!back && mode() === "tree") pendingPreview?.()
     setMode(nextPane(mode(), back))
-  }
-  function saveDraft(value: string) {
-    changeDraft(value)
-    if (value) drafts.set(id, { text: value, paths: attached() })
-    else drafts.delete(id)
-  }
-  const sendFromHome = homeSender(ctx, sessionDir, () => !stopped && panel.focused)
-  async function send() {
-    if (!draft().trim() || pending.has(id)) return
-    pending.add(id)
-    sendingNow(true)
-    try {
-      const text = question(draft(), base, [...attachments()])
-      if (!sessionID) {
-        const created = await sendFromHome(text)
-        saveDraft("")
-        if (!stopped && panel.focused) ctx.ui.router.navigate({ type: "session", sessionID: created })
-        return
-      }
-      await submit(ctx, sessionID, sessionDir, text)
-      saveDraft("")
-      if (!stopped && ctx.ui.panel.current()?.sessionID === id) panel.close()
-    } catch {
-      if (!stopped) notice("Delivery unconfirmed · draft kept. Check chat before retrying.")
-    } finally {
-      pending.delete(id)
-      sendingNow(false)
-    }
   }
   async function yank() {
     const s = src()
@@ -1472,6 +1433,7 @@ export function Workspace({
     else if (overlay()) dismiss()
     else if (mark()) select(undefined)
     else if (mode() === "prompt") setMode(marks().size ? "tree" : "reader")
+    else if (mode() === "reader") setMode("tree")
     else if (marks().size) {
       clearMarked()
       say("")
@@ -1489,7 +1451,7 @@ export function Workspace({
     if (overlay()) {
       update((q) => (q + label(text)).slice(0, 1024))
       choose(0)
-    } else if (mode() === "prompt" && !sending()) input?.insertText(text)
+    } else if (mode() === "prompt") prompt.insert(text)
   }
   function onPaste(e: PasteEvent) {
     if (!panel.focused) return
@@ -1533,19 +1495,21 @@ export function Workspace({
     }
     const ch = character(e)
     const key = keyName(e)
-    if (key === "f8" && !overlay() && !help() && mode() !== "prompt") return peek.forward()
-    if ((key === "f4" || key === "menu") && !e.repeated) return contextMenu()
+    if (key === "ctrl+right" && !overlay() && !help() && mode() !== "prompt") return peek.forward()
+    if ((key === "menu" || (key === "ctrl+k" && mode() !== "prompt")) && !e.repeated) return contextMenu()
     if (key === "K" && !overlay() && !help() && mode() === "reader" && src())
       return void peek.inspect(
         { root: tree.root(), path: src()!.path, ...point(), text: src()!.lines[point().row] },
         ui,
       )
-    if (key === "f1" || (key === "?" && (help() || (!overlay() && mode() !== "prompt")))) {
+    if (key === "ctrl+g" || (key === "?" && (help() || (!overlay() && mode() !== "prompt")))) {
       showHelp()
       return
     }
     if (key === "escape" || key === "ctrl+c") {
       seq("")
+      if (key === "escape" && e.repeated) return
+      if (key === "escape" && mode() === "prompt" && !help() && !overlay()) return setMode("tree")
       if (key === "escape" || help() || overlay() || mark() || mode() === "prompt") back()
       return
     }
@@ -1665,18 +1629,11 @@ export function Workspace({
         else clearMarked()
         return
       }
-      if (key === "return" && !e.shift) {
-        if (!e.repeated) {
-          if (input?.plainText === "/sge") {
-            saveDraft("")
-            leave()
-          } else void send()
-        }
-        return
+      if (key === "return" && !e.shift && draft() === "/sge") {
+        saveDraft("")
+        return leave()
       }
-      if (e.shift && key === "return") input?.insertText("\n")
-      else input?.handleKeyPress(e)
-      return
+      return prompt.key(e, key)
     }
     if (key === "ctrl+p") {
       ask("file")
@@ -1889,27 +1846,28 @@ export function Workspace({
       return ["↑↓ Preview", "Enter Open", marks().size ? "Tab Ask" : "Tab Read", "Ctrl+T Select", "Esc Back"]
     if (overlay()) return ["↑↓ Move", "Enter Choose", "Ctrl+O Default app", "Esc Cancel"]
     if (mode() === "prompt")
-      return [sessionID ? "Enter Send & close" : "Enter Start new session", "Ctrl+V Paste", "Esc Back"]
+      return [sessionID ? "Enter Send & close" : "Enter Start new session", "Ctrl+V Paste", "Esc Tree"]
     if (mark()) return ["y Copy", "Esc Cancel"]
     const markdown = canRender(src()) ? [raw() ? "m Render" : "m Source"] : []
     if (mode() === "reader") {
-      if (rendered()) return ["j/k Scroll", "m Source", "Enter Edit", "Shift+Tab Tree", "Tab Ask"]
-      if (!src()) return ["Shift+Tab Tree", "Tab Ask", "Esc Close"]
-      return ["V Select", "yy Copy", "/ Find", "Enter Edit", ...markdown, "Tab Ask"]
+      if (rendered()) return ["j/k Scroll", "m Source", "Enter Edit", "Esc Tree", "Tab Ask"]
+      if (!src()) return ["Esc Tree", "Tab Ask"]
+      return ["V Select", "yy Copy", "Esc Tree", "Tab Ask", "/ Find", "Enter Edit", ...markdown]
     }
     if (marks().size)
       return ["Tab Ask", "Del Trash", "u Undo", "M Marks", "cw Rename", "Esc Clear", "yy Copy", "dd Cut"]
     if (staged()) return ["pp Paste here", "Esc Cancel"]
     const editing = src() && tree.current()?.path === path() && !working()
     return [
-      editing ? "Enter Edit" : "Enter Open",
-      "Tab Read",
+      editing ? (rendered() ? "Enter Read" : "Enter Edit") : "Enter Open",
+      ...(editing && rendered() ? [] : ["Tab Read"]),
       ...markdown,
       "Space Select",
       "Ctrl+P Files",
       "Esc Close",
     ]
   })
+  const blocked = () => !!(dialog() || help() || overlay() || edit() || overlays.some((active) => active()))
   const footer = createMemo(() => {
     const label = edit() ? "VIM" : kind().toUpperCase()
     const right = edit()
@@ -1917,9 +1875,10 @@ export function Workspace({
       : help()
         ? "Esc Back"
         : mode() === "prompt" || overlay()
-          ? "F1 Help"
+          ? "Ctrl+G Help"
           : "? Help"
-    return fitHints(actions(), panel.width - label.length - right.length - sequence().length - 9)
+    const menuSpace = !blocked() && mode() !== "prompt" && panel.width >= 78 ? 16 : 0
+    return fitHints(actions(), panel.width - label.length - right.length - sequence().length - 9 - menuSpace)
   })
   function Document(props: { file: Source; primary?: boolean }) {
     return (
@@ -2099,7 +2058,6 @@ export function Workspace({
     )
   }
 
-  const blocked = () => !!(dialog() || help() || overlay() || edit() || overlays.some((active) => active()))
   return (
     <box flexGrow={1} width="100%" minHeight={0} backgroundColor={t().background.base}>
       <box height={1} flexDirection="row" backgroundColor={bg()} paddingX={1} gap={2}>
@@ -2422,43 +2380,13 @@ export function Workspace({
           </text>
         </box>
       </Show>
-      <box
-        visible={!edit()}
-        height={mode() === "prompt" ? 3 : 1}
-        flexDirection="row"
-        paddingX={1}
-        backgroundColor={mode() === "prompt" ? active() : bg()}
-        onMouseDown={() => {
-          if (!blocked()) setMode("prompt")
-        }}
-      >
-        <text fg={mode() === "prompt" ? green() : accent()}>{sending() ? " Sending… " : " › "}</text>
-        <Show
-          when={mode() === "prompt"}
-          fallback={
-            <text truncate fg={dim()}>
-              {draft() ? label(draft()) : "Ask OpenCode…  ·  Tab to focus" + sessionHint()}
-            </text>
-          }
-        >
-          <textarea
-            ref={(el) => {
-              input = el
-            }}
-            initialValue={draft()}
-            flexGrow={1}
-            minWidth={0}
-            height={3}
-            focused={!help() && !sending()}
-            textColor={t().text.base}
-            focusedTextColor={t().text.base}
-            placeholder={sessionID ? "Message this session…" : "Start a new session…"}
-            onContentChange={() => {
-              if (input && !sending()) saveDraft(input.plainText)
-            }}
-          />
-        </Show>
-      </box>
+      <prompt.Bar
+        expanded={mode() === "prompt"}
+        blocked={blocked()}
+        hidden={!!edit()}
+        hint={sessionHint()}
+        onFocus={() => setMode("prompt")}
+      />
       <box height={1} flexDirection="row" paddingX={1} gap={2}>
         <text flexShrink={0} fg={t().syntax.keyword}>
           <b>{edit() ? "VIM" : kind().toUpperCase()}</b>
@@ -2480,7 +2408,7 @@ export function Workspace({
         <text fg={green()}>{sequence()}</text>
         <Show when={!blocked() && mode() !== "prompt" && panel.width >= 78}>
           <text flexShrink={0} fg={accent()} onMouseDown={contextMenu}>
-            F4 Actions
+            Ctrl+K Actions
           </text>
         </Show>
         <text
@@ -2490,7 +2418,13 @@ export function Workspace({
             if (!edit() && !dialog()) showHelp()
           }}
         >
-          {edit() ? ":help" : help() ? "Esc Back" : mode() === "prompt" || overlay() ? "F1 Help" : "? Help"}
+          {edit()
+            ? ":help"
+            : help()
+              ? "Esc Back"
+              : mode() === "prompt" || overlay()
+                ? "Ctrl+G Help"
+                : "? Help"}
         </text>
       </box>
       <tools.Overlay />

@@ -52,6 +52,8 @@ export type Discussion = {
 export type Pull = {
   description?: string
   commitCount?: number
+  cachedAt?: number
+  retryAt?: number
   authenticated?: boolean
   draft?: boolean
   sameRepo: boolean

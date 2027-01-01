@@ -198,11 +198,11 @@ export function symbolPeek(ctx: Props["ctx"], height: () => number) {
     set(t)
   }
   function key(k: string, _ch?: string) {
-    if (k === "?" || k === "f1") return explain(!help())
+    if (k === "?" || k === "ctrl+g") return explain(!help())
     if (k === "escape" || k === "ctrl+c" || k === "q") return help() ? explain(false) : close()
     if (help()) return
-    if (k === "f7" || k === "backspace") return travel(-1)
-    if (k === "f8") return travel(1)
+    if (k === "ctrl+left" || k === "backspace") return travel(-1)
+    if (k === "ctrl+right") return travel(1)
     if (k === "f" || k === "D") return follow(true)
     if (k === "R") return follow(false)
     if (k === "t" && !definition()) {
@@ -337,7 +337,7 @@ export function symbolPeek(ctx: Props["ctx"], height: () => number) {
             fallback={
               <text fg={theme().text.base}>
                 {
-                  "← →  Choose another identifier on the original line\nd / r  Definitions or references\nj k  Results or scroll in expanded view\nEnter  Expand or collapse source\nf / R  Follow definition or references from the preview\nh j k l  Move in expanded source · Ctrl+click a name to follow\nt  All / Tests / Calls in references\nF7 / F8  Back / Forward\nEsc  Return to the original position"
+                  "← →  Choose another identifier on the original line\nd / r  Definitions or references\nj k  Results or scroll in expanded view\nEnter  Expand or collapse source\nf / R  Follow definition or references from the preview\nh j k l  Move in expanded source · Ctrl+click a name to follow\nt  All / Tests / Calls in references\nCtrl+Left / Ctrl+Right  Back / Forward\nEsc  Return to the original position"
                 }
               </text>
             }
@@ -415,11 +415,11 @@ export function symbolPeek(ctx: Props["ctx"], height: () => number) {
               R Refs
             </text>
             <text fg={accent()} onMouseDown={() => travel(-1)}>
-              F7 Back
+              Ctrl+Left Back
             </text>
             <Show when={count() > level() + 1}>
               <text fg={accent()} onMouseDown={() => travel(1)}>
-                F8 Forward
+                Ctrl+Right Forward
               </text>
             </Show>
             <text truncate fg={theme().text.muted}>

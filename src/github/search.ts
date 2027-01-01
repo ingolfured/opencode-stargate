@@ -1,7 +1,7 @@
 import { label } from "../common/files.js"
 import { fuzzy } from "../common/search.js"
 import type { Repo } from "../git/comparison.js"
-import { api, credential, pullChoices, remote } from "./pulls.js"
+import { api, credential, pullChoices, remote, type AuthStatus } from "./pulls.js"
 
 const states = ["open", "merged", "closed", "all"]
 const authors = ["", "author:@me", "-author:@me"]
@@ -88,7 +88,7 @@ type Hit = {
 }
 type Results = { total_count: number; incomplete_results: boolean; items: Hit[] }
 
-export function catalog() {
+export function catalog(status?: AuthStatus) {
   let page = 1,
     until = "",
     total = 0,
@@ -125,7 +125,7 @@ export function catalog() {
     let search = key
     const sort = /(?:^|\s)(?:user-)?review-requested:/i.test(key) ? "updated" : "created"
     const token = (await credential(signal)) ?? ""
-    const first = await api(slug, signal, token)
+    const first = await api(slug, signal, token, false, status)
     if (search.includes(":@me")) {
       if (!first.authenticated) throw Error("Sign in to GitHub or replace @me with your username")
       const { value } = await first.read<{ login: string }>("/user")
@@ -135,7 +135,7 @@ export function catalog() {
     const count = more ? 11 - page : 1
     for (let i = 0; i < count && !done; i++) {
       const q = ["repo:" + slug, "is:pr", search, until && sort + ":<=" + until].filter(Boolean).join(" ")
-      const client = i ? await api(slug, signal, token) : first
+      const client = i ? await api(slug, signal, token, false, status) : first
       const { value } = await client.read<Results>(
         "/search/issues?q=" +
           encodeURIComponent(q) +

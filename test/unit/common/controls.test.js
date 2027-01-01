@@ -63,7 +63,7 @@ test("help exposes the relevant escape path in every mode", () => {
     assert.equal(new Set(items.map(([key]) => key)).size, items.length)
   }
   assert.ok(hints("tree").some(([key]) => key === "C"))
-  assert.ok(hints("prompt").some(([key]) => key === "F1"))
+  assert.ok(hints("prompt").some(([key]) => key === "Ctrl+G"))
 })
 const lines = ["A🪐Z", "hello, world!", "", ...Array.from({ length: 17 }, (_, i) => "line " + i)]
 const p = (row, col = 0) => ({ row, col })

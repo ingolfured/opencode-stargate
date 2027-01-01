@@ -144,11 +144,15 @@ test("an ambiguous write is durable and cannot be automatically retried by anoth
 test("definitive rejections keep the draft editable, ambiguous responses never trigger a second POST", async (t) => {
   const { s, d, data, save, read, posts } = await setup(t)
   const p = await prepareReview(s, d, "COMMENT", signal)
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
   for (const status of [401, 403, 404, 409, 422, 429]) {
     data.reply = () => new Response(null, { status })
     await assert.rejects(publishReview(s, d, p, save, signal), ReviewRejected)
     assert.deepEqual((await read()).github, d)
   }
+  await assert.rejects(reviewClient(s, s.pull, "COMMENT", signal), /rate limit · retry after/)
+  now += 61000
   const client = await reviewClient(s, s.pull, "COMMENT", signal)
   await assert.rejects(client.post({ ...p.payload, event: "APPROVE" }), ReviewRejected)
   for (const response of [

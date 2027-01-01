@@ -43,6 +43,15 @@ export async function openInDefaultApp(file: string, root: string, signal?: Abor
   if (!inside(root, target)) throw Error("Outside the browsing root")
 
   signal?.throwIfAborted()
+  return launch(target)
+}
+
+export function openGitHubPage(install: boolean) {
+  // Never open a URL printed by a subprocess or supplied by a repository.
+  return launch(install ? "https://cli.github.com/" : "https://github.com/login/device")
+}
+
+async function launch(target: string) {
   const windows = process.platform === "win32"
   const command = windows ? "powershell.exe" : process.platform === "darwin" ? "open" : "xdg-open"
   // Pass the Windows path as data. Shell metacharacters in filenames are literal.

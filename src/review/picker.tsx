@@ -23,7 +23,9 @@ export function pullPicker(
   choice: () => number,
   choose: (i: number) => void,
   problem: (e: unknown) => string,
+  auth: (signedIn: boolean) => void,
 ) {
+  const [revision, reload] = createSignal(0)
   const [online, setOnline] = createSignal(false)
   const [page, show] = createSignal<CatalogPage>()
   const [status, note] = createSignal("")
@@ -75,7 +77,8 @@ export function pullPicker(
     show(undefined)
     if (!info) return
     const q = key()
-    const list = catalog()
+    revision()
+    const list = catalog(auth)
     const job = new AbortController()
     const run = async (more = false) => {
       wait(true)
@@ -234,6 +237,11 @@ export function pullPicker(
     Bar,
     Status,
     online,
+    reload: () => {
+      setNames(undefined)
+      choose(0)
+      reload((n) => n + 1)
+    },
     reset: () => {
       previous = ""
       setOnline(false)

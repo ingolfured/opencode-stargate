@@ -583,7 +583,7 @@ export function reviewNotes(p: Input) {
         preparing.abort()
         work("Cancelling…")
       }
-      if (k === "?" || k === "f1")
+      if (k === "?" || k === "ctrl+g")
         report(
           preparing
             ? "Esc cancels preparation and keeps your comments"
@@ -592,14 +592,14 @@ export function reviewNotes(p: Input) {
       return
     }
     if (open() === "help") {
-      if (escape || k === "f1" || k === "?") setOpen(back)
+      if (escape || k === "ctrl+g" || k === "?") setOpen(back)
       return
     }
-    if (k === "f1") return help()
+    if (k === "ctrl+g") return help()
     if (open() === "note" || open() === "skip") {
       if (escape) return finish(true)
       if (k === "ctrl+x") return close()
-      if (k === "ctrl+return" || k === "ctrl+enter" || k === "f2") {
+      if (k === "ctrl+return" || k === "ctrl+enter" || k === "ctrl+s") {
         if (!e.repeated) finish(false)
       } else if (k === "return") input?.insertText("\n")
       else if (k === "ctrl+y")
@@ -775,7 +775,7 @@ export function reviewNotes(p: Input) {
             </text>
             <text fg={fg()}>
               {
-                "Comment   Ctrl+Enter or F2 saves locally. Enter adds a line.\nEsc keeps an unfinished draft. Ctrl+Y copies. Ctrl+X discards edits.\nSummary   Enter visits a note. t shows the full thread. T shows the latest test report.\ne edits. c replies to sent notes. x excludes a pending note.\nYellow means the agent reported a fix. Only you resolve with z.\nP previews exactly what will be sent.\nCtrl+Enter or :submit sends pending comments to the named agent.\nDelivery unknown? Check the chat first, then :accepted or :unsent."
+                "Comment   Ctrl+Enter or Ctrl+S saves locally. Enter adds a line.\nEsc keeps an unfinished draft. Ctrl+Y copies. Ctrl+X discards edits.\nSummary   Enter visits a note. t shows the full thread. T shows the latest test report.\ne edits. c replies to sent notes. x excludes a pending note.\nYellow means the agent reported a fix. Only you resolve with z.\nP previews exactly what will be sent.\nCtrl+Enter or :submit sends pending comments to the named agent.\nDelivery unknown? Check the chat first, then :accepted or :unsent."
               }
             </text>
             <text fg={accent2()}>Esc Back</text>
@@ -837,9 +837,9 @@ export function reviewNotes(p: Input) {
               />
             </box>
             <text fg={accent2()} onMouseDown={() => finish(false)}>
-              <b>Ctrl+Enter / F2 Save locally</b>
+              <b>Ctrl+Enter / Ctrl+S Save locally</b>
               <span style={{ fg: muted() }}>
-                {open() === "skip" ? "   Esc Cancel" : "   Esc Keep draft   F1 Help"}
+                {open() === "skip" ? "   Esc Cancel" : "   Esc Keep draft   Ctrl+G Help"}
               </span>
             </text>
           </Show>
@@ -1053,6 +1053,16 @@ export function reviewNotes(p: Input) {
     quick: (q: Discussion) => quote(q, undefined, true),
     thread,
     activeFixes: createMemo(() => activeFixes(book())),
+    inline: createMemo(() => {
+      const items = notes().get(p.change()?.file ?? "") ?? []
+      return items.flatMap((n): Note[] => {
+        if (!n.sent) return outdated(n) ? [] : [n]
+        if (p.state()?.scope !== "since") return [n]
+        // Only the submitted version can be shown on the old side of a checkpoint.
+        if (p.full() || !n.anchor || originalRow(n, book().run, p.lines()) < 0) return []
+        return [{ ...n, anchor: { ...n.anchor, side: "old" } }]
+      })
+    }),
     originalRow: createMemo(() => originalRow(thread(), book().run, p.lines())),
     cycle,
     Thread,

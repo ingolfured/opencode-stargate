@@ -1,7 +1,7 @@
 import { clean, label } from "../common/files.js"
 import { repository, type Repo } from "../git/comparison.js"
 import { gitReader } from "../git/status.js"
-import { api, credential, remote, type Details } from "./pulls.js"
+import { api, credential, invalidateViews, remote, type Details } from "./pulls.js"
 
 export type Plan = {
   title: string
@@ -213,6 +213,7 @@ export async function prepare(repo: Repo, plan: Plan, signal: AbortSignal) {
     if (attempted || expected !== key) throw Error("Preview expired. No changes sent.")
     attempted = true
     const write = async <T>(path: string, payload: unknown, method = "POST") => {
+      invalidateViews()
       const response = await fetch("https://api.github.com/" + (path ? "repos/" + slug + path : "graphql"), {
         method,
         redirect: "error",
@@ -225,6 +226,7 @@ export async function prepare(repo: Repo, plan: Plan, signal: AbortSignal) {
         },
         body: JSON.stringify(payload),
       })
+      await client.observe(path ? "core" : "graphql", response)
       if (!response.ok) throw Error("GitHub rejected the request (" + response.status + ")")
       return (await response.json()) as T
     }

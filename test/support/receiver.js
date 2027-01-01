@@ -15,6 +15,9 @@ export default {
         const path = new URL(url).pathname.replace(/^\/(?:repos\/acme\/relay\/)?/, "")
         const data = JSON.parse(readFileSync(github, "utf8"))
         appendFileSync(join(process.env.HOME, "github-calls"), (init.method ?? "GET") + " " + path + "\n")
+        if (data.anonymousLimit && init.headers?.Authorization !== "Bearer test-login")
+          return new Response(null, { status: 429, headers: { "retry-after": "120" } })
+        if (data.limit === path) return new Response(null, { status: 429, headers: { "retry-after": "120" } })
         while (data.hold === path && !existsSync(join(process.env.HOME, "release"))) {
           init.signal.throwIfAborted()
           await new Promise((resolve) => setTimeout(resolve, 20))

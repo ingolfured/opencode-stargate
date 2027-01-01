@@ -113,7 +113,7 @@ Each row describes a future test. No implementation is certified by this documen
 | --- | --- | --- |
 | E01 | Open with a draft, sidebar and two session tabs. Browse, exit and reopen | Fullscreen first frame, tree focus, original draft and session restored |
 | E02 | Press Ctrl+C repeatedly in tree, reader, Visual, search, prompt and comment editor | No host exit, silent send or agent interruption. Esc backs out one level |
-| E03 | Test `?`, `Shift+/`, F1 and help scrolling with remaps, narrow terminal and keyboard-only navigation | Correct actions, top shortcuts, actual fallback keys and a visible close path |
+| E03 | Test `?`, `Shift+/`, Ctrl+G and help scrolling with remaps, narrow terminal and keyboard-only navigation | Correct actions, top shortcuts, actual fallback keys and a visible close path |
 | E04 | Read TS, Python, JSON, Markdown, unknown text, tabs, emoji, CRLF, wide glyphs and no final newline | Correct highlighting or explicit fallback. Yanks preserve source without UI characters |
 | E05 | Open home, expand folders, narrow root, search, cancel and switch tabs during results | No launch scan, path escape or late result. Independent session locations |
 | E06 | Simulate 100,000 files, rapid navigation, a slow fetch, long lines, symlink loops and denied folders | Input remains usable, progress and errors distinct, budgets reported |

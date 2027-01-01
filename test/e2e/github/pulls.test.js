@@ -19,7 +19,7 @@ test("GitHub is opt-in, keeps PRs separate and sends selected feedback privately
   await assert.rejects(box.read("github-calls"), { code: "ENOENT" })
   await ui.press(altG, /timeout = 750/)
   assert.match(ui.screen(), /#42\s+Retry transient/)
-  await ui.until(/CI failed.+1 open.+1 approved/)
+  await ui.until(/Checks failed.+1 open thread.+1 approval/)
   assert.doesNotMatch(ui.screen(), /timeout = 2000/)
   ui.resize(102, 24)
   await ui.press("m", /1\/2 viewed/)
@@ -40,7 +40,10 @@ test("GitHub is opt-in, keeps PRs separate and sends selected feedback privately
   assert.match(ui.screen(), /acme\/relay #73 · Analysis only/)
   await ui.press("P", (s) => s.includes("Outgoing review") && s.includes("Analysis only."))
   await ui.press(esc, /Review summary/)
-  await ui.press(esc, (s) => !s.includes("Review summary") && s.includes("t Discussion"))
+  await ui.press(
+    esc,
+    (s) => !s.includes("Review summary") && s.includes("PR #73") && /PATCH\s+Esc Tree/.test(s),
+  )
   await ui.press(altG, /Ask anything/)
   await ui.press("/sgg", /Toggle Stargate GitHub/)
   await ui.press("\r", /1 pending/)
@@ -166,7 +169,10 @@ test("an unanswered PR discussion stays actionable without a changed file", asyn
   await ui.press("Use the short smoke suite." + f2, /#3.*pending/)
   await ui.press("P", /Private follow-up/)
   await ui.press(esc, /Review summary/)
-  await ui.press(":submit\r", (s) => !s.includes("STARGATE"))
+  await ui.press(
+    ":submit\r",
+    (s) => s.includes("Stargate sandbox from Home") && !s.includes("Review summary"),
+  )
   const out = (await box.read("outbox"))
     .trim()
     .split("\n")
@@ -335,6 +341,9 @@ test("PR selection survives help, opens the highlighted match and blocks a withd
   const data = await setupPR(box)
   const ui = await terminal(t, box, 88, 22)
   await ui.press(altG, /timeout = 750/)
+  await ui.until((s) => s.includes("Checks failed") && s.includes("Can we keep the total"))
+  // A changed base forces a new file list, so this refresh really blocks.
+  data["pulls/42"].base.sha = "e".repeat(40)
   data.hold = "pulls/42/files"
   await writeFile(join(box.home, "github.json"), JSON.stringify(data))
   await ui.press("r", /Refreshing/)
@@ -342,7 +351,7 @@ test("PR selection survives help, opens the highlighted match and blocks a withd
   await ui.press("c", /wait for updated files/)
   assert.doesNotMatch(ui.screen(), /Save locally/)
   await writeFile(join(box.home, "release"), "")
-  await ui.until((s) => s.includes("S GitHub review") && s.includes("timeout = 750"))
+  await ui.until((s) => s.includes("PR #42") && !s.includes("Refreshing") && s.includes("timeout = 750"))
   await ui.press("dg", /#73/)
   await ui.press("7", (s) => s.includes("› 7") && s.includes("▸ #73"))
   await ui.until(/#7  Open by number/)
@@ -381,13 +390,16 @@ test("an analysis reply on a local fix must be visible before resolving the thre
   await ui.until(/Addressed · verify/)
   await ui.press(
     altG,
-    (s) => s.includes("S GitHub review") && s.includes("CI failed") && s.includes("timeout = 750"),
+    (s) => s.includes("PR #42") && s.includes("Checks failed") && s.includes("timeout = 750"),
   )
   await ui.press("R", /Analysis only/)
   await ui.press("c", /Save locally/)
   await ui.press("Explain the original failure." + f2, /#2.*pending/)
   await reply("#2 open - Still needs a test.")
-  await ui.press(":submit\r", (s) => !s.includes("STARGATE"))
+  await ui.press(
+    ":submit\r",
+    (s) => s.includes("Stargate sandbox from Home") && !s.includes("Review summary"),
+  )
   await ui.press(altR, /Still needs a test/)
   assert.match(ui.screen(), /0\/1 resolved/)
   await ui.press("R", /Review summary/)

@@ -54,9 +54,9 @@ test("reply draft persists, targets the thread root and only explicit confirmati
     { path: "pulls/42/comments/1/replies", body: { body: "I agree.\nLet's cap it." } },
   ])
   await next.press("tjaz", /Resolve as @reviewer/)
-  await next.press(publish, /0 open/)
+  await next.press(publish, (s) => s.includes("· Resolved") && !s.includes("1 open thread"))
   await next.press("taz", /Reopen as @reviewer/)
-  await next.press(publish, /1 open/)
+  await next.press(publish, /1 open thread/)
   const list = await writes()
   assert.equal(list.length, 3)
   assert.match(list[1].body.query, /\{resolveReviewThread/)
@@ -111,7 +111,8 @@ test("Space selects feedback privately, waits for idle and checks the actual fix
   await ui.press("p", /Commit not on this PR/)
   await none()
   await ui.press(esc, (s) => !s.includes("GitHub conversation"))
-  await ui.press("\tn", /timeout = 750/)
+  await ui.press(esc, /Enter Browse/)
+  await ui.press("n", /timeout = 750/)
   data["pulls/42/commits"].push({ sha })
   data["pulls/42"].head.sha = sha
   data["pulls/42/files"][0].patch = data["pulls/42/files"][0].patch.replace("750", "620")

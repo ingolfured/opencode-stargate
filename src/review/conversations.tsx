@@ -136,15 +136,15 @@ export function conversations(p: Input, c: Controls & { warningText: () => strin
       if (esc) preparing?.abort()
       return
     }
-    if (k === "f1" || (mode() !== "edit" && k === "?")) return toggleHelp()
+    if (k === "ctrl+g" || (mode() !== "edit" && k === "?")) return toggleHelp()
     if (help()) {
       if (esc) toggle(false)
       return
     }
     if (mode() === "edit") {
       if (k === "ctrl+x" || (esc && !input?.plainText.trim())) return go("actions")
-      if (esc || k === "f2") {
-        if (!e.repeated) store(false, k === "f2")
+      if (esc || k === "ctrl+s") {
+        if (!e.repeated) store(false, k === "ctrl+s")
         return
       }
       if (k === "return") return input?.insertText("\n")
@@ -194,7 +194,7 @@ export function conversations(p: Input, c: Controls & { warningText: () => strin
     if (busy()) return busy()
     if (help()) return "Esc Back"
     if (delivery()) return ":posted Clear  :unsent Keep draft  Esc Back"
-    if (mode() === "edit") return "F2 Preview  Esc Save draft  Ctrl+X Cancel"
+    if (mode() === "edit") return "Ctrl+S Preview  Esc Save draft  Ctrl+X Cancel"
     if (mode() === "preview") return "Ctrl+Enter or :publish to confirm  Esc Back"
     if (mode() === "react") return reactions.map((v, i) => i + 1 + " " + v).join("  ")
     if (mode() === "remove") return "Discard this reply draft?  y Discard  Esc Keep"
@@ -340,7 +340,7 @@ export function conversations(p: Input, c: Controls & { warningText: () => strin
           <Show when={help()}>
             <text fg={muted()} wrapMode="word">
               {
-                "Only a confirmed preview writes to GitHub. PR-level replies mention the author. Resolving here changes GitHub. Private notes stay in R.\nScroll with j/k or Ctrl+D/U. F2 previews a draft. Esc saves while editing. Ctrl+X cancels."
+                "Only a confirmed preview writes to GitHub. PR-level replies mention the author. Resolving here changes GitHub. Private notes stay in R.\nScroll with j/k or Ctrl+D/U. Ctrl+S previews a draft. Esc saves while editing. Ctrl+X cancels."
               }
             </text>
           </Show>

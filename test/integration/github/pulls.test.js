@@ -6,7 +6,14 @@ import { tempDirectory } from "../../support/temp.js"
 import { feature, git } from "../../support/review.js"
 import { responses } from "../../support/github.js"
 import { catalog } from "../../../dist/github/search.js"
-import { github, verifyPull, pullCommits, commitFiles } from "../../../dist/github/pulls.js"
+import {
+  api,
+  github,
+  invalidateViews,
+  verifyPull,
+  pullCommits,
+  commitFiles,
+} from "../../../dist/github/pulls.js"
 import { repository, detail, nativePatches, compare } from "../../../dist/git/comparison.js"
 import { emptyBook, reviewID, newNote, saveNote, noteFiles } from "../../../dist/review/feedback.js"
 import { identity, writeBook, loadBook, checkpoint, verifyFixes } from "../../../dist/review/store.js"
@@ -83,6 +90,167 @@ async function setup(t, auth = true) {
   })
   return { root, repo, data, calls }
 }
+test("successful last request, secondary limits and retry times are scoped to the right GitHub budget", async (t) => {
+  const { budget, RateLimit } = await import("../../../dist/github/limits.js")
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  const account = budget("first-test-account")
+  await account.observe(
+    "core",
+    new Response(null, {
+      headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.ceil(now / 1000) + 27) },
+    }),
+  )
+  assert.ok(account.until() > now)
+  assert.equal(budget("first-test-account").until(), account.until())
+  assert.equal(budget("second-test-account").until(), undefined)
+  assert.equal(account.until("search"), undefined)
+  now += 29000
+  assert.equal(account.until(), undefined)
+  await account.observe("core", Response.json({ message: "Permission denied" }, { status: 403 }))
+  assert.equal(account.until(), undefined)
+  await assert.rejects(
+    account.observe("core", Response.json({ message: "Secondary rate limit" }, { status: 403 })),
+    RateLimit,
+  )
+  assert.equal(account.until(), now + 60000)
+  await assert.rejects(
+    account.observe("core", new Response(null, { status: 403, headers: { "retry-after": "120" } })),
+    RateLimit,
+  )
+  assert.equal(account.until(), now + 120000)
+})
+test("quick public reopens use no requests and refresh verifies mutable data without refetching unchanged files", async (t) => {
+  const { repo, data, calls } = await setup(t, false)
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  const details = data["pulls/42"]
+  Object.assign(details, { comments: 0, review_comments: 0, commits: 1 })
+  data["pulls/42/commits"] = [{ sha: repo.head, commit: { message: "New setting" } }]
+  async function load(reopen) {
+    const s = await github(repo, undefined, signal, undefined, reopen)
+    await pullCommits(s.pull, signal)
+    return s
+  }
+  const first = await load(true)
+  assert.equal(first.pull.cachedAt, undefined)
+  assert.equal(calls.length, 8)
+  assert.equal(
+    calls.some((p) => p.includes("/comments")),
+    false,
+  )
+  const count = calls.length
+  now += 20000
+  assert.equal((await load(true)).pull.cachedAt, now - 20000)
+  assert.equal(calls.length, count)
+  data["pulls/42/reviews"][0].state = "CHANGES_REQUESTED"
+  const updated = await load(false)
+  assert.equal(updated.pull.approvals, "Changes requested")
+  assert.equal(updated.pull.cachedAt, undefined)
+  assert.equal(calls.length - count, 6)
+  assert.equal(calls.filter((p) => p.includes("pulls/42/files")).length, 1)
+  assert.equal(calls.filter((p) => p.includes("pulls/42/commits")).length, 1)
+  t.diagnostic(
+    "Anonymous requests including commits: first " + count + ", reopen 0, manual " + (calls.length - count),
+  )
+  now += 90000
+  const afterRefresh = calls.length
+  assert.ok((await load(true)).pull.cachedAt)
+  assert.equal(calls.length, afterRefresh)
+  now += 30001
+  details.review_comments = 1
+  const comments = await load(true)
+  assert.equal(comments.pull.cachedAt, undefined)
+  assert.equal(comments.pull.discussion[0].body, "Can we keep the total retry time below two seconds?")
+  details.base = { ...details.base, sha: "e".repeat(40) }
+  await load(false)
+  assert.equal(calls.filter((p) => p.includes("pulls/42/files")).length, 2)
+  assert.equal(calls.filter((p) => p.includes("pulls/42/commits")).length, 2)
+  const other = { ...repo, head: "d".repeat(40) }
+  assert.equal((await github(other, undefined, signal, undefined, true)).pull.cachedAt, undefined)
+})
+test("signed-in refresh revalidates unchanged pages and never uses validators to send feedback", async (t) => {
+  const calls = []
+  const path = "/pulls/87"
+  const client = await api("example/one", signal, "a", true)
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    calls.push(opts.headers["If-None-Match"])
+    if (opts.headers["If-None-Match"]) return new Response(null, { status: 304 })
+    return Response.json({ n: 42 }, { headers: { etag: '"abc"', link: '<p>; rel="next"' } })
+  })
+  const first = await client.read(path)
+  first.value.n = 1
+  assert.deepEqual(await client.read(path), { value: { n: 42 }, more: true })
+  await (await api("example/one", signal, "a")).read(path)
+  await (await api("example/one", signal, "b", true)).read(path)
+  await (await api("example/two", signal, "a", true)).read(path)
+  assert.deepEqual(calls, [undefined, '"abc"', undefined, undefined, undefined])
+})
+test("signed-in reopens, PR switching, live refresh and a cooldown keep separate budgets", async (t) => {
+  const { repo, data, calls } = await setup(t)
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  const pr = data["pulls/42"]
+  Object.assign(pr, { commits: 1, comments: 0, review_comments: 0 })
+  data["pulls/42/commits"] = [{ sha: repo.head, commit: { message: "hello" } }]
+  async function load(id = 42, reopen = true) {
+    const s = await github(repo, id, signal, undefined, reopen)
+    if (id === 42) await pullCommits(s.pull, signal)
+    return s
+  }
+  const first = await load()
+  assert.ok(first.pull.authenticated)
+  await load(73)
+  const before = calls.length
+  assert.ok((await load()).pull.cachedAt)
+  assert.equal(calls.length, before)
+  data["pulls/42/reviews"][0].state = "CHANGES_REQUESTED"
+  const fresh = await load(42, false)
+  assert.equal(fresh.pull.approvals, "Changes requested")
+  assert.equal(calls.filter((p) => p.startsWith("pulls/42/files")).length, 1)
+  assert.equal(calls.filter((p) => p.startsWith("pulls/42/commits")).length, 1)
+  invalidateViews()
+  assert.equal((await load()).pull.cachedAt, undefined)
+  now += 31000
+  data["pulls/42"] = () => new Response(null, { status: 429, headers: { "retry-after": "80" } })
+  assert.equal((await load()).pull.retryAt, now + 80000)
+  const total = calls.length
+  assert.equal((await load(42, false)).pull.retryAt, now + 80000)
+  await assert.rejects(verifyPull(fresh.pull, signal), /rate limit/)
+  assert.equal(calls.length, total)
+  now += 81000
+  data["pulls/42"] = pr
+  assert.equal((await load()).pull.cachedAt, undefined)
+})
+test("public fallback keeps the last complete PR during a cooldown, never validates from it and expires", async (t) => {
+  const { repo, data, calls } = await setup(t, false)
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  const s = await github(repo, 42, signal)
+  const d = data["pulls/42"]
+  data["pulls/42"] = () => new Response(null, { status: 429, headers: { "retry-after": "45" } })
+  const cached = await github(repo, 42, signal)
+  assert.equal(cached.pull.retryAt, now + 45000)
+  assert.equal(cached.pull.cachedAt, now)
+  assert.equal(cached.files[0].patch, s.files[0].patch)
+  const total = calls.length
+  now += 20000
+  assert.ok((await github(repo, 42, signal)).pull.cachedAt)
+  await assert.rejects(verifyPull(cached.pull, signal), /rate limit/)
+  await assert.rejects(github(repo, 73, signal), /rate limit/)
+  assert.equal(calls.length, total)
+  await openPulls(repo, signal)
+  assert.equal(calls.length, total + 1)
+  data["pulls/42"] = d
+  now += 25001
+  assert.equal((await github(repo, 42, signal)).pull.cachedAt, undefined)
+  now += 3600001
+  data["pulls/42"] = () => new Response(null, { status: 429, headers: { "retry-after": "45" } })
+  await assert.rejects(github(repo, 42, signal), /rate limit/)
+  now += 46000
+  data["pulls/42"] = d
+  await github(repo, 42, signal)
+})
 test("read current PR by tracking branch, follow pages, include discussions and never invoke local diff", async (t) => {
   const { repo, data, calls } = await setup(t)
   const fileList = data["pulls/42/files"]
@@ -167,10 +335,30 @@ test("PR lookup fails closed for ambiguity, missing access, rate limit, bad resp
   await assert.rejects(github(repo, undefined, signal), /No open PR/)
   delete data.pulls
   await assert.rejects(openPulls(repo, signal), /access denied/)
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
   data.pulls = () => new Response(null, { status: 429 })
   await assert.rejects(openPulls(repo, signal), /rate limit/)
+  const attempts = calls.length
+  now += 20000
+  await assert.rejects(openPulls(repo, signal), /rate limit/)
+  assert.equal(calls.length, attempts)
+  now += 41000
   data.pulls = () => new Response(null, { status: 502 })
   await assert.rejects(openPulls(repo, signal), /unavailable/)
+  const reset = Math.floor(Date.now() / 1000) + 900
+  data.pulls = () =>
+    new Response(null, {
+      status: 403,
+      headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) },
+    })
+  await assert.rejects(
+    openPulls(repo, signal),
+    (error) =>
+      error.message.includes("retry after " + new Date(reset * 1000).toTimeString().slice(0, 8)) &&
+      error.message.includes("Alt+R"),
+  )
+  now = reset * 1000 + 1
   data.pulls = () => new Response("no json")
   await assert.rejects(openPulls(repo, signal), /Invalid GitHub response/)
   data.pulls = () => new Response(new Uint8Array(12 * 1024 * 1024 + 1))

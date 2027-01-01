@@ -14,6 +14,7 @@ import type { Props } from "./host.js"
 export type Choice = { name: string; hint?: string; disabled?: string; run: () => unknown }
 type Page = {
   title: string
+  width?: number
   items: Choice[]
   body?: string
   markdown?: SyntaxStyle
@@ -56,7 +57,7 @@ export function actions(
       Math.min(
         width() - 2,
         wide()
-          ? 108
+          ? (page()?.width ?? 108)
           : Math.max(38, ...(page()?.items ?? []).map((i) => i.name.length + (i.hint?.length ?? 0) + 8)),
       ),
     )
@@ -184,7 +185,7 @@ export function actions(
     if (p.edit) {
       const save = p.edit.save,
         value = input?.plainText ?? p.edit.initial
-      if (k === "f2" || k === "ctrl+return") {
+      if (k === "ctrl+s" || k === "ctrl+return") {
         if (!e.repeated) invoke(() => save(value))
         return
       }
@@ -345,12 +346,16 @@ export function actions(
                 : p.loading
                   ? "Loading…  Esc Cancel"
                   : p.edit
-                    ? "F2 Save   Ctrl+U Clear   Esc Cancel"
+                    ? "Ctrl+S Save   Ctrl+U Clear   Esc Cancel"
                     : p.publish
                       ? filter() || "Ctrl+Enter or :publish to post   PgDn Scroll   Esc Cancel"
                       : (current()[index()]?.disabled ??
                         (lines().length > bodyRows() ? "PgDn Scroll   " : "") +
-                          (current().length ? "↑↓ Choose  Enter Pick  " : "") +
+                          (current().length === 1
+                            ? "Enter Pick  "
+                            : current().length
+                              ? "↑↓ Choose  Enter Pick  "
+                              : "") +
                           "Esc Close")}
             </text>
           </box>
@@ -365,6 +370,7 @@ export function actions(
     load,
     edit,
     active: () => !!page(),
+    title: () => page()?.title,
     key,
     close,
     paste: (s: string) => {

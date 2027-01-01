@@ -68,7 +68,7 @@ export function githubComposer(p: Input, ctrl: Controls) {
   const [help, showHelp] = createSignal(false)
   const [command, type] = createSignal("")
   const [preview, setPreview] = createSignal<PreviewReview>()
-  // An editor launched by a verdict continues to preview only with F2.
+  // An editor launched by a verdict continues to preview only with Ctrl+S.
   const [editing, setEditing] = createSignal<{ item?: PublicComment; next?: Decision; fromList: boolean }>()
   const entry = () => editing()?.item
   const initial = () => entry()?.body ?? draft()?.body ?? ""
@@ -250,7 +250,7 @@ export function githubComposer(p: Input, ctrl: Controls) {
       if (esc) preparing?.abort()
       return
     }
-    if (k === "f1" || (mode() !== "edit" && k === "?")) return toggleHelp()
+    if (k === "ctrl+g" || (mode() !== "edit" && k === "?")) return toggleHelp()
     if (help()) {
       if (esc || k === "?") showHelp(false)
       return
@@ -258,8 +258,8 @@ export function githubComposer(p: Input, ctrl: Controls) {
     if (mode() === "edit") {
       if (k === "ctrl+x") return leaveEditor()
       if (esc && !(editor?.plainText ?? initial()).trim()) return leaveEditor()
-      if (esc || k === "f2" || k === "ctrl+return" || k === "ctrl+enter") {
-        if (!e.repeated) void finish(k === "f2")
+      if (esc || k === "ctrl+s" || k === "ctrl+return" || k === "ctrl+enter") {
+        if (!e.repeated) void finish(k === "ctrl+s")
       } else if (k === "return") editor?.insertText("\n")
       else if (k === "ctrl+y") void copy(editor?.plainText ?? "").catch(() => report("Clipboard unavailable"))
       else editText(editor, e)
@@ -345,7 +345,7 @@ export function githubComposer(p: Input, ctrl: Controls) {
   }
   function shortcuts() {
     if (mode() === "edit")
-      return "Enter New line   F2 Save   Esc Save for later\nCtrl+X Cancel   Ctrl+Y Copy   F1 Back"
+      return "Enter New line   Ctrl+S Save   Esc Save for later\nCtrl+X Cancel   Ctrl+Y Copy   Ctrl+G Back"
     if (mode() === "preview")
       return "j/k Scroll   Esc Back\nCtrl+Enter or :publish posts this review to GitHub."
     if (sending()) return "Check the PR first. :posted clears the draft. :unsent keeps it for another try."
@@ -427,14 +427,14 @@ export function githubComposer(p: Input, ctrl: Controls) {
             </box>
             <text fg={accent()} wrapMode="word">
               {editing()?.next
-                ? "F2 Save & preview   Esc Save for later   Ctrl+X Cancel"
-                : "F2 / Esc Save draft   Ctrl+X Cancel"}
+                ? "Ctrl+S Save & preview   Esc Save for later   Ctrl+X Cancel"
+                : "Ctrl+S / Esc Save draft   Ctrl+X Cancel"}
             </text>
           </Show>
           <Show when={mode() === "list"}>
             <Show when={!pull()!.authenticated}>
               <text fg={warning()} wrapMode="word">
-                Drafts are local. Sign in with gh or set GH_TOKEN to publish.
+                Drafts are local. Esc then Alt+L to sign in.
               </text>
             </Show>
             <Show when={pull()!.draft}>

@@ -10,7 +10,7 @@ Text results use ripgrep and heuristic labels for definitions, calls and tests. 
 
 Historical and GitHub lookups use Git text search at the matching local revision. Where unavailable, **Patch only** searches the loaded patch side. No automatic checkout or fetch. These searches are capped at 500 matches.
 
-In the combined preview, Ctrl+click follows an identifier. Use `f` or `R` to follow a result and F7 / F8 to move back or forward. Right-click or use F4 for Explorer actions. Review uses F4 for the whole review and F6 for the focused item. See the [development walkthrough](../workflows.md) for scope, PR authoring and recovery.
+In the combined preview, Ctrl+click follows an identifier. Use `f` or `R` to follow a result and Ctrl+Left / Ctrl+Right to move back or forward. Right-click or use Ctrl+K for Explorer actions. Review uses Ctrl+K for the whole review and Ctrl+O for the focused item. See the [development walkthrough](../workflows.md) for scope, PR authoring and recovery.
 
 ## Focus and exit
 
@@ -19,24 +19,24 @@ The current preview has two workspace views, three regular focus targets and tem
 - `/sge` and `Alt+E` open Explorer. `/sgr` and `Alt+R` open Review. Provide separate palette actions and independently configurable bindings, each with an off switch. Neither view is the default for the other. Selecting another view restores its own saved position.
 - In OpenCode's non-empty prompt, leave `Alt+E` to the host's move-to-end action. Never erase a draft. When a terminal intercepts an Alt chord, show the equivalent slash command or palette entry. Explorer is available on Home, in a session and in ordinary Stargate navigation. Leave text overlays, native dialogs and a focused Vim terminal in control.
 - Start in the tree. From Home, use the local directory selected in OpenCode, including a folder chosen with `/cd`. Opening, browsing and closing never create a conversation. Preserve Home’s draft and directory. Refresh files and Git in the background.
-- `Tab` cycles **tree → reader → prompt → tree**. `Shift+Tab` goes backwards. `Enter` edits text in Vim. With marks, forward Tab from the tree or filename picker goes straight to the prompt. Tabs here mean keyboard focus, independent of OpenCode’s session tabs.
+- `Tab` cycles **tree → reader → prompt → tree**. `Shift+Tab` goes backwards. In Review, `Enter` focuses the selected page or patch. In Explorer it opens Markdown for reading and other text in Vim. With marks, forward Tab from the tree or filename picker goes straight to the prompt. Tabs here mean keyboard focus, independent of OpenCode’s session tabs.
 - A dialog captures input until dismissed. Closing it restores the previous focus, cursor, viewport and selection unless its action explicitly navigates. Mouse hover does not move keyboard focus.
-- `Esc` removes one layer. From Normal it exits Stargate to Home or the original OpenCode session. `:q` entered from Normal also exits. Neither ends the conversation or cancels a running agent. No global single-letter quit binding is required.
+- `Esc` removes one layer. From the reader or private prompt it returns to the same tree row. From the tree it exits to Home or the original OpenCode session once marks and staging are clear. `:q` entered from Normal also exits. Neither ends the conversation or cancels a running agent. No global single-letter quit binding is required.
 - `Ctrl+C` is consumed by Stargate while it owns input. From Normal it does nothing. No event may also reach OpenCode's quit or interrupt commands. If the terminal intercepts a key before OpenCode receives it, expose an alternative binding.
-- In ordinary text input `?` is literal. `F1` and a clickable help label are available everywhere. In navigation and selection modes `?`, including terminals reporting `Shift+/`, opens the same help.
+- In ordinary text input `?` is literal. `Ctrl+G` and a clickable help label are available everywhere. In navigation and selection modes `?`, including terminals reporting `Shift+/`, opens the same help.
 
 | State | Enter | Escape | Ctrl+C |
 | --- | --- | --- | --- |
-| Tree | Toggle folder, edit text in Vim or open externally | Clear marks, cancel staging, then exit | Stay |
+| Tree | Toggle folder, read Markdown or a diff, edit other text in Vim or open externally | Clear marks, cancel staging, then exit | Stay |
 | Name entry | Confirm | Cancel | Cancel |
-| Reader | Edit local text in Vim | Exit Stargate | Stay |
-| Patch | Open a focused comment marker if present, otherwise stay | Exit Stargate | Stay |
+| Reader | Edit local text in Vim | Return to tree | Stay |
+| Patch | Return to the tree | Return to the tree | Stay |
 | Visual selection | Keep selection | Clear selection | Clear selection |
 | Search or picker | Accept result if present | Restore prior context | Cancel search and restore |
 | Help | Show binding details | Close help | Close help |
 | Command line | Run a recognised command | Cancel command | Cancel command |
 | Comment editor | Insert newline | Preserve unfinished draft and return | Same as Escape |
-| Prompt | Send non-empty text once, subject to handoff checks | Preserve draft, return to tree with marks or reader without | Same as Escape |
+| Prompt | Send non-empty text once, subject to handoff checks | Keep draft and return to tree | Keep draft and go back |
 | Review summary | Visit selected note | Return to review | Return to review |
 | Embedded or external Vim | Vim controls the terminal | Vim rules | Forward to Vim only |
 
@@ -152,7 +152,7 @@ Find text    ~/work/app/src    Literal    23 matches so far    Searching
   auth/login.ts       16    const user = await getUser()
   auth/session.ts     41    return getUser(request.id)
   tests/login.ts      87    expect(getUser()).toBeDefined()
-Up/Down Preview    Enter Open    Esc Cancel    F1 Help
+Up/Down Preview    Enter Open    Esc Cancel    Ctrl+G Help
 ```
 
 Default to literal content search, case-insensitive unless the query includes uppercase. Expose case, regex and path filters without requiring flags. Distinguish literal search from executing commands. Start recursive discovery only after a non-empty query, including at home or the filesystem root. Clearing the last character cancels the running job. Never start indexing on launch.
@@ -169,7 +169,7 @@ Ctrl+P  Find file                       Alt+R Open Review
 r       Refresh and fetch               ?     Close help
 Esc     Close help                      :q    Exit from Normal
 
-/ Filter shortcuts   PgDn More   ? or Esc Close   F1 Help
+/ Filter shortcuts   PgDn More   ? or Esc Close   Ctrl+G Help
 ```
 
 Clicking a footer action has the same effect as its shortcut. Help never triggers a send, fetch or edit just by highlighting an entry. When the terminal cannot distinguish Ctrl+Shift+F, display `:grep` in its place. The footer prioritises the current task. In Visual mode show `y Copy`, `c Comment` where supported, and `Esc Cancel`. In text entry show how to keep the draft and return.

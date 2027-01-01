@@ -3,6 +3,9 @@ import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, un
 import { pageStep } from "../common/controls.js"
 import { clamp, label, language } from "../common/files.js"
 import { copy, type Props } from "../common/host.js"
+import { sourceLines } from "./feedback.js"
+import { DocumentDiff } from "./document.js"
+import { markdownRuns } from "./markdown.js"
 import { Markdown, renderable } from "../common/markdown.js"
 import {
   detail,
@@ -59,6 +62,7 @@ export function pullPages(p: {
     return [...groups.values()].flat()
   })
   const [commits, setCommits] = createSignal<Commit[]>()
+  const [historyError, failHistory] = createSignal("")
   const [error, report] = createSignal("")
   const [selected, choose] = createSignal(0)
   const [commit, open] = createSignal<Commit>()
@@ -66,6 +70,13 @@ export function pullPages(p: {
   const [index, pick] = createSignal(0)
   const file = () => files()?.[index()]
   const [preview, show] = createSignal<Preview>()
+  const [rawCommit, setRawCommit] = createSignal(false)
+  const commitMarkdown = createMemo(() => {
+    const text = preview()?.text
+    if (!text || language(file()?.file ?? "") !== "markdown" || text.length > 128 * 1024) return []
+    const lines = sourceLines(text)
+    return renderable(text, lines.length) ? markdownRuns(lines, []) : []
+  })
   const [raw, source] = createSignal(false)
   const rendered = () => !raw() && renderable(body(), lines().length)
   const [anchor, mark] = createSignal<number>()
@@ -102,26 +113,22 @@ export function pullPages(p: {
     source(!!place?.raw)
     move(place?.raw ? clamp(place.offset, 0, untrack(lines).length - 1) : 0)
     top = place?.raw ? 0 : (place?.offset ?? 0)
-    if (!s?.pull) return
-    // Load history only on first visit. Keep it while browsing this revision.
-    let started = false
+    failHistory("")
+    const pr = s?.pull
+    if (!pr) return
+    if (pr.commitCount === 0) return void setCommits([])
+    // The PR is already visible. Fetch only the list, never individual patches.
+    // Keep failures off the discussion and description pages.
     const job = new AbortController()
     onCleanup(() => job.abort())
-    createEffect(() => {
-      if (!history() || started) return
-      started = true
-      void pullCommits(s.pull!, job.signal).then(
-        (rows) => {
-          if (!job.signal.aborted) setCommits(rows)
-        },
-        (e) => {
-          if (!job.signal.aborted) {
-            started = false
-            report(e.message)
-          }
-        },
-      )
-    })
+    void pullCommits(pr, job.signal).then(
+      (rows) => {
+        if (!job.signal.aborted) setCommits(rows)
+      },
+      (error) => {
+        if (!job.signal.aborted) failHistory(error.message || "Commits unavailable · r Retry")
+      },
+    )
   })
   createEffect(() => {
     const page = p.page(),
@@ -149,6 +156,7 @@ export function pullPages(p: {
     const s = p.state(),
       f = file()
     show(undefined)
+    setRawCommit(false)
     if (!s?.pull || !f) return
     const job = new AbortController()
     onCleanup(() => job.abort())
@@ -246,11 +254,6 @@ export function pullPages(p: {
       p.focus(false)
       return true
     }
-    if (k === "tab" || k === "backtab") {
-      mark(undefined)
-      p.focus(!p.reading())
-      return true
-    }
     if (k === "return" || k === "right" || k === "l") {
       enter()
       return true
@@ -262,6 +265,10 @@ export function pullPages(p: {
     }
     if (description() && k === "m") {
       toggle()
+      return true
+    }
+    if (commit() && k === "M" && commitMarkdown().length) {
+      setRawCommit(!rawCommit())
       return true
     }
     if (commit() && k === "S") {
@@ -330,18 +337,22 @@ export function pullPages(p: {
     return count() ? position() + 1 + "/" + count() : ""
   }
   function hints() {
-    if (commit()) return "n/p File  j/k Scroll  Esc Commits"
+    if (commit())
+      return (
+        (commitMarkdown().length ? (rawCommit() ? "M Render  " : "M Source diff  ") : "") +
+        "n/p File  j/k Scroll  Esc Commits  Tab Ask"
+      )
     if (description())
       return (
-        (p.reading() ? "Tab Tree  " : "Enter Read  ") +
+        (p.reading() ? "Esc Tree  Tab Ask  " : "Enter Read  ") +
         (rendered() ? "m Source  yy Copy all" : "m Render  V Select  y Copy") +
         "  C Quote  n First diff"
       )
     if (!p.reading()) return "Enter Browse  n First diff  t Discussion"
     return (
-      "j/k Choose  " +
+      "j/k Choose  Esc Tree  Tab Ask  " +
       (discussion() ? "a Actions  Space Agent  R Review  C Quote  Enter Jump" : "Enter Diff") +
-      "  Ctrl+D/U Scroll  Tab Tree"
+      "  Ctrl+D/U Scroll"
     )
   }
   const Description = () => (
@@ -393,27 +404,32 @@ export function pullPages(p: {
             (files()?.length === 0 ? "No files changed" : "Loading commit diff…")}
         </text>
       </Show>
-      <For each={patchHunks(preview()?.text ?? "")}>
-        {(h) => (
-          <>
-            <text fg={muted()}>{h.header}</text>
-            <diff
-              diff={h.patch}
-              width="100%"
-              flexShrink={0}
-              view="unified"
-              filetype={language(file()?.file ?? "")}
-              syntaxStyle={p.syntax()}
-              wrapMode="char"
-              showLineNumbers={true}
-              fg={theme().text.base}
-              addedBg={theme().diff.background.added}
-              removedBg={theme().diff.background.removed}
-              contextBg={theme().diff.background.context}
-            />
-          </>
-        )}
-      </For>
+      <Show
+        when={rawCommit() || !commitMarkdown().length}
+        fallback={<DocumentDiff ctx={p.ctx} syntax={p.syntax()} runs={commitMarkdown()} />}
+      >
+        <For each={patchHunks(preview()?.text ?? "")}>
+          {(h) => (
+            <>
+              <text fg={muted()}>{h.header}</text>
+              <diff
+                diff={h.patch}
+                width="100%"
+                flexShrink={0}
+                view="unified"
+                filetype={language(file()?.file ?? "")}
+                syntaxStyle={p.syntax()}
+                wrapMode="char"
+                showLineNumbers={true}
+                fg={theme().text.base}
+                addedBg={theme().diff.background.added}
+                removedBg={theme().diff.background.removed}
+                contextBg={theme().diff.background.context}
+              />
+            </>
+          )}
+        </For>
+      </Show>
     </scrollbox>
   )
   const List = () => (
@@ -428,9 +444,7 @@ export function pullPages(p: {
                 : p.pull()?.incomplete.length
                   ? "Discussion unavailable · r Retry"
                   : "No discussion yet"
-              : commits()
-                ? "No commits"
-                : "Loading commits…")}
+              : historyError() || (commits() ? "No commits" : "Loading commits…"))}
         </text>
       }
     >
@@ -521,5 +535,8 @@ export function pullPages(p: {
     item,
     selectedCommit,
     selecting: () => anchor() !== undefined,
+    leaveCommit: () => {
+      if (commit()) back()
+    },
   }
 }

@@ -1,10 +1,13 @@
 import test from "node:test"
+import { sourceLines, anchor } from "../../../dist/review/feedback.js"
 import assert from "node:assert/strict"
 import {
   reviewRows,
   patchHunks,
   patchLayout,
   annotated,
+  fileParts,
+  personalNotes,
   pageRows,
   threadCounts,
   timestamp,
@@ -95,4 +98,76 @@ test("inline segments preserve source rows, side coordinates, headers and traili
     hunks.map((h) => h.header),
   )
   assert.equal(annotated(hunks, [])[0].patch, prefix + one)
+})
+
+test("personal comments attach below the exact side and range, keeping overlapping drafts distinct", () => {
+  const patch = "@@ -3,2 +3,3 @@\n-old\n-older\n+new\n+newer\n+last\n"
+  const lines = sourceLines(patch)
+  const note = {
+    status: "pending",
+    body: "First line\n" + "explain ".repeat(50),
+    anchor: anchor(lines, 3, 2),
+  }
+  const old = { status: "draft", body: "Keep this", anchor: anchor(lines, 0) }
+  const draft = { body: "Consider this", anchor: anchor(lines, 3) }
+  const { comments, covered } = personalNotes(lines, [note, old], [draft])
+  assert.deepEqual([...covered.keys()].sort(), [0, 2, 3])
+  assert.equal(covered.get(2), comments[0])
+  assert.equal(covered.get(3), comments[2])
+  assert.deepEqual(
+    comments.map((q) => [q.kind, q.side, q.first, q.line]),
+    [
+      ["Private note", "new", 3, 4],
+      ["Private draft", "old", 3, 3],
+      ["GitHub draft", "new", 4, 4],
+    ],
+  )
+  const published = { side: "new", line: 4, body: "From another reviewer" }
+  const blocks = annotated(patchHunks(patch), [...comments, published])
+  assert.deepEqual(
+    blocks.map((b) => b.comments.map((q) => q.body)),
+    [[old.body], [note.body, draft.body, published.body], []],
+  )
+  assert.deepEqual(
+    blocks.map((b) => [b.start, b.end]),
+    [
+      [0, 1],
+      [1, 4],
+      [4, 5],
+    ],
+  )
+})
+test("a partial, changed or stale excerpt never marks unrelated source lines", () => {
+  const lines = sourceLines("one\ntwo\nthree\n", true)
+  const n = { anchor: anchor(lines, 0, 2), status: "pending", body: "note" }
+  for (const changed of [
+    [],
+    lines.slice(0, 2),
+    lines.slice(1),
+    sourceLines("one\nTwo\nthree", true),
+    sourceLines("one\ntwo\nthree", true, true),
+    sourceLines("@@ -1,0 +1,1 @@\n+one\n@@ -3,0 +2,2 @@\n+two\n+three"),
+  ]) {
+    assert.equal(personalNotes(changed, [n], []).covered.size, 0)
+  }
+  assert.deepEqual(personalNotes(lines, [{ ...n, quick: true }, { body: "file" }], []).comments, [])
+  assert.deepEqual(personalNotes(lines, [], []).comments, [])
+})
+test("full file comments preserve offsets, blank lines and the original unannotated preview", () => {
+  const text = "one\n\ntwo\nthree\n"
+  const lines = sourceLines(text, true)
+  const { comments } = personalNotes(
+    lines,
+    [],
+    [3, 0, 0].map((i) => ({ body: String(i), anchor: anchor(lines, i) })),
+  )
+  assert.equal(fileParts(text, lines, [])[0].patch, text)
+  const parts = fileParts(text, lines, comments)
+  assert.deepEqual(
+    parts.map((p) => [p.start, p.end, p.patch, p.comments.length]),
+    [
+      [0, 1, "one", 2],
+      [1, 4, "\ntwo\nthree", 1],
+    ],
+  )
 })

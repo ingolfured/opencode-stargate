@@ -95,7 +95,7 @@ See the [current controls](interaction.md) for what works today. The baseline is
 
 ## Actions where I am
 
-**First delivery for the file action menu (File 4).** Right-click on a tree row, click a visible **Actions** control or use a keyboard command such as `:actions` in navigation mode. All three yield the same actions, target and shortcut hints. The preview uses F4 and `:actions`. Keep `?` for help and `F1` while typing.
+**First delivery for the file action menu (File 4).** Right-click on a tree row, click a visible **Actions** control or use a keyboard command such as `:actions` in navigation mode. All three yield the same actions, target and shortcut hints. The preview uses Ctrl+K and `:actions`. Keep `?` for help and `Ctrl+G` while typing.
 
 Example menus for three different targets. Only one is visible at a time.
 
@@ -118,7 +118,7 @@ src/login.ts             src/                     3 selected items
 
 ## Follow code
 
-**Development preview.** The [reader and patch viewer](interaction.md#follow-a-symbol) support Ctrl+click, `gd` and `gr` with a preview. Use F7 and F8 to retrace a trip. See the [walkthrough](../workflows.md#follow-a-call-and-return-to-the-same-hunk) for the exact controls and fallback behaviour.
+**Development preview.** The [reader and patch viewer](interaction.md#follow-a-symbol) support Ctrl+click, `gd` and `gr` with a preview. Use Ctrl+Left and Ctrl+Right to retrace a trip. See the [walkthrough](../workflows.md#follow-a-call-and-return-to-the-same-hunk) for the exact controls and fallback behaviour.
 
 ### A journey worth testing
 

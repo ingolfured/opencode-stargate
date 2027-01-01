@@ -3,8 +3,18 @@ import { clamp, type Point, word } from "./files.js"
 import type { Pane } from "./help.js"
 
 type Stroke = Pick<KeyEvent, "sequence" | "ctrl" | "shift" | "name">
+// Older builds taught function keys. Accept them without requiring an Fn layer.
+const legacy: Record<string, string> = {
+  f1: "ctrl+g",
+  f2: "ctrl+s",
+  f4: "ctrl+k",
+  f6: "ctrl+o",
+  f7: "ctrl+left",
+  f8: "ctrl+right",
+}
 export function keyName(e: Stroke) {
   if (e.ctrl) return "ctrl+" + (e.shift ? "shift+" : "") + e.name.toLowerCase()
+  if (Object.hasOwn(legacy, e.name)) return legacy[e.name]
   if (e.name === "tab" && e.shift) return "backtab"
   if (e.name === "escape") return "escape"
   if (e.shift && e.name === "/") return "?"

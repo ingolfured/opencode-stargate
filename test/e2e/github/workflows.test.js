@@ -6,7 +6,7 @@ import { fixture, terminal } from "../../support/terminal.js"
 import { setupPR } from "../../support/github.js"
 import { git } from "../../support/review.js"
 
-const f4 = "\x1bOS",
+const actionsKey = "\x0b",
   esc = "\x1b",
   enter = "\r"
 async function project(t, local = false) {
@@ -54,20 +54,20 @@ test("review actions inspect the pinned check, worktree, status and conversation
   const oldPoint = "16;" + (split[oldY].indexOf("retries = 1") + 3) + ";" + (oldY + 1)
   await ui.press("\x1b[<" + oldPoint + "M\x1b[<" + oldPoint + "m", /Definition · retries/)
   await ui.press(esc, (s) => !s.includes("Definition · retries"))
-  await ui.press(f4, /Since last visit/)
+  await ui.press(actionsKey, /Since last visit/)
   await ui.press(enter, /First visit/)
   await ui.press(esc, (s) => !s.includes("First visit"))
-  await ui.press(f4 + "j\r", /Unit tests/)
+  await ui.press(actionsKey + "j\r", /Unit tests/)
   await ui.press(enter, /Expected fewer retries/)
   await ui.press(enter, /Copy permanent link/)
   assert.match(ui.screen(), /timeout = 500/)
   assert.doesNotMatch(ui.screen(), /timeout = 2000/)
   await ui.press(esc, (s) => !s.includes("Copy permanent link"))
-  await ui.press(f4 + "jj\r", /GitHub threads open/)
+  await ui.press(actionsKey + "jj\r", /GitHub threads open/)
   await ui.press(esc, (s) => !s.includes("GitHub threads open"))
-  await ui.press(f4 + "jjj\r", /Start session here/)
+  await ui.press(actionsKey + "jjj\r", /Start session here/)
   await ui.press(esc, (s) => !s.includes("Start session here"))
-  await ui.press("\x1b[17~", /Read file at PR head/)
+  await ui.press("\x0f", /Read file at PR head/)
   await ui.press(esc, (s) => !s.includes("Read file at PR head"))
   await ui.press("gg", /Discussion/)
   await assert.rejects(box.read("actions"), { code: "ENOENT" })
@@ -78,7 +78,7 @@ test("a PR can be composed, rendered and checked with an explicit preview and no
   await ui.press("\x1br", /timeout = 2000/)
   await ui.press(":pr\r", /Edit PR draft/)
   await ui.press(enter, /Edit Markdown/)
-  await ui.press(enter, /F2 Save/)
+  await ui.press(enter, /Ctrl\+S Save/)
   await ui.press("\x15New test draft\x1bOQ", /New test draft/)
   await ui.until(/Edit Markdown/)
   await ui.press("jjjjj\r", /Back to draft/)
@@ -86,7 +86,7 @@ test("a PR can be composed, rendered and checked with an explicit preview and no
   await ui.press("jjjjjjjj\r", /Public GitHub preview/)
   assert.match(ui.screen(), /New test draft/)
   await ui.press(esc, (s) => !s.includes("Public GitHub preview"))
-  await ui.press(f4 + "jj\r", /Issue number/)
+  await ui.press(actionsKey + "jj\r", /Issue number/)
   await ui.press("9\x1bOQ", /Problem details/)
   await ui.press("j\r", /Include in question/)
   await ui.press(enter, /issue \+ 1 comments/)

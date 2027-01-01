@@ -142,7 +142,7 @@ export function places(
   function key(k: string, ch: string) {
     const screen = mode(),
       item = current()
-    if (k === "f1" || (k === "?" && screen !== "Rename")) return explain(!help())
+    if (k === "ctrl+g" || (k === "?" && screen !== "Rename")) return explain(!help())
     if (help()) {
       if (k === "escape" || k === "ctrl+c") explain(false)
       return
@@ -255,7 +255,7 @@ export function places(
         </text>
         <Show
           when={!help()}
-          fallback={<text fg={theme().text.base}>↑↓ Move · Ctrl+D/U Half page · F1 Close help</text>}
+          fallback={<text fg={theme().text.base}>↑↓ Move · Ctrl+D/U Half page · Ctrl+G Close help</text>}
         >
           <Index each={entries().slice(start(), start() + lines())}>
             {(item, i) => (

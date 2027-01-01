@@ -1,7 +1,9 @@
+import { RateLimit } from "./limits.js"
 import { label } from "../common/files.js"
 import type { Pull, Comparison, Discussion } from "../git/comparison.js"
 import {
   api,
+  invalidateViews,
   credential,
   remote,
   sameRevision,
@@ -61,6 +63,7 @@ async function checked(repo: Comparison, pull: Pull, event: Decision, signal: Ab
   }
   async function post<T>(route: string, payload: unknown) {
     if (signal.aborted) throw new ReviewRejected("Cancelled before posting")
+    invalidateViews()
     const response = await fetch("https://api.github.com/" + (route ? "repos/" + slug + route : "graphql"), {
       method: "POST",
       redirect: "error",
@@ -75,13 +78,14 @@ async function checked(repo: Comparison, pull: Pull, event: Decision, signal: Ab
     }).catch(() => {
       throw Error(unknown)
     })
+    try {
+      await client.observe(route ? "core" : "graphql", response)
+    } catch (e) {
+      if (e instanceof RateLimit) throw new ReviewRejected(e.message)
+      throw Error(unknown)
+    }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {})
-      if (
-        response.status === 429 ||
-        (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0")
-      )
-        throw new ReviewRejected("GitHub rate limit · try later")
       if ([401, 403, 404].includes(response.status))
         throw new ReviewRejected("GitHub denied access · check Pull requests write permission")
       if (response.status === 400 || response.status === 422)

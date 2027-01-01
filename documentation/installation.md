@@ -27,15 +27,15 @@ To stay on 0.0.1, remove the `@next` entry if installed, then run `opencode plug
 
 Install the tools for the features you use. The packaged plugin loads without a development toolchain.
 
-| Feature                         | Programs on PATH                                                                                             |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Local and GitHub review         | Git. Private GitHub access also needs an existing GitHub CLI login or token. See [GitHub review](github.md). |
-| Filename and text search        | ripgrep (`rg`)                                                                                               |
-| Editing                         | `vim`                                                                                                        |
-| Clipboard                       | `wl-copy` and `wl-paste` on Wayland or `xclip` on X11                                                        |
-| Images and SVG                  | ImageMagick (`magick` or `convert`) and `rsvg-convert`                                                       |
-| PDF pages and page count        | Poppler (`pdftocairo` and `pdfinfo`)                                                                         |
-| Open externally, move and trash | `xdg-open`, GNU `mv` and `gio` with a working Wastebasket                                                    |
+| Feature                         | Programs on PATH                                                                                         |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Local and GitHub review         | Git. For private repos, [sign in with Alt+G then Alt+L](github.md#sign-in-from-opencode) or set a token. |
+| Filename and text search        | ripgrep (`rg`)                                                                                           |
+| Editing                         | `vim`                                                                                                    |
+| Clipboard                       | `wl-copy` and `wl-paste` on Wayland or `xclip` on X11                                                    |
+| Images and SVG                  | ImageMagick (`magick` or `convert`) and `rsvg-convert`                                                   |
+| PDF pages and page count        | Poppler (`pdftocairo` and `pdfinfo`)                                                                     |
+| Open externally, move and trash | `xdg-open`, GNU `mv` and `gio` with a working Wastebasket                                                |
 
 ## Troubleshooting
 

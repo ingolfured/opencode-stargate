@@ -54,11 +54,16 @@ async function archive(temp) {
   // Keep media out of the tarball. GitHub resolves relative links on the PR,
   // while npm needs URLs pointing to the merged documentation.
   const repo = "https://github.com/ingolfured/opencode-stargate"
-  // Keep onboarding in the package and link to the full keyboard reference.
+  // Keep setup, sign-in, the quick tour and preview limits in the package.
+  // Link to the longer task walkthroughs and full keyboard reference.
   const readme = (await readFile("README.md", "utf8"))
     .replace(
-      /### Keyboard guide\n[\s\S]*?## Preview boundaries/,
-      "[Full keyboard and file management guide](" + repo + "#keyboard-guide)\n\n## Preview boundaries",
+      /### Review a branch\n[\s\S]*?## Preview boundaries/,
+      "[Branch review](" +
+        repo +
+        "#review-a-branch) · [GitHub review](documentation/github.md) · [Keyboard and file management guide](" +
+        repo +
+        "#keyboard-guide)\n\n## Preview boundaries",
     )
     .replaceAll(
       "](documentation/media/",

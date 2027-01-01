@@ -1,3 +1,4 @@
+import type { Anchor, Note, PublicComment, SourceLine } from "./feedback.js"
 import type { Change, Discussion, Layout } from "../git/comparison.js"
 
 export type ReviewRow = { path: string; name: string; depth: number; page?: Page; change?: Change }
@@ -64,20 +65,96 @@ export function threadCounts(items: Discussion[]) {
   return open
 }
 
+// Keep personal annotations out of the GitHub discussion and its actions.
+export type Personal = {
+  first: number
+  line: number
+  side: Anchor["side"]
+  body: string
+  kind: "Private note" | "Private draft" | "GitHub draft"
+}
+export type Annotation = Discussion | Personal
+
+export function personalNotes(lines: SourceLine[], notes: Note[], drafts: PublicComment[]) {
+  const comments: Personal[] = []
+  const covered = new Map<number, Personal>()
+  if (lines.length && (notes.length || drafts.length)) {
+    const rows = new Map<string, number>()
+    for (const [i, l] of lines.entries()) rows.set(l.side + l.line, i)
+    for (const item of [...notes, ...drafts]) {
+      const a = item.anchor
+      if (!a || ("quick" in item && item.quick)) continue
+      const start = rows.get(a.side + a.first)
+      // A refresh or switching views can leave only part of a range visible.
+      // Never attach a note to a different side, hunk, or changed excerpt.
+      if (
+        start === undefined ||
+        a.excerpt.length !== a.last - a.first + 1 ||
+        !a.excerpt.every((text, j) => {
+          const l = lines[start + j]
+          return (
+            l?.hunk === lines[start].hunk && l.side === a.side && l.line === a.first + j && l.text === text
+          )
+        })
+      )
+        continue
+      const comment: Personal = {
+        first: a.first,
+        line: a.last,
+        side: a.side,
+        body: item.body,
+        kind: !("status" in item)
+          ? "GitHub draft"
+          : item.status === "draft"
+            ? "Private draft"
+            : "Private note",
+      }
+      comments.push(comment)
+      for (let j = 0; j < a.excerpt.length; j++) covered.set(start + j, comment)
+    }
+  }
+  return { comments, covered }
+}
+
 type Block = {
   header: string
   patch: string
   hunk: number
   start: number
   end: number
-  comments: Discussion[]
+  comments: Annotation[]
+}
+
+// Whole-file views use the same block offsets for clicks and line numbers.
+export function fileParts(text: string, lines: SourceLine[], comments: Personal[]): Block[] {
+  const cuts = new Map<number, Personal[]>()
+  for (const q of comments) {
+    const group = cuts.get(q.line) ?? []
+    group.push(q)
+    cuts.set(q.line, group)
+  }
+  if (!cuts.has(lines.length)) cuts.set(lines.length, [])
+  let start = 0
+  return [...cuts.keys()]
+    .sort((a, b) => a - b)
+    .map((end) => {
+      const patch = comments.length
+        ? lines
+            .slice(start, end)
+            .map((l) => l.text)
+            .join("\n")
+        : text
+      const part = { hunk: 0, header: "", start, end, patch, comments: cuts.get(end)! }
+      start = end
+      return part
+    })
 }
 
 // Divide only the rendered patch. Draft anchors, visual selections, hunk
 // navigation and verification always use the original PR source lines.
-export function annotated(hunks: ReturnType<typeof patchHunks>, notes: Discussion[]) {
+export function annotated(hunks: ReturnType<typeof patchHunks>, notes: Annotation[]) {
   const blocks: Block[] = []
-  const anchors = new Map<string, Discussion[]>()
+  const anchors = new Map<string, Annotation[]>()
   for (const q of notes) {
     if (!q.line || !q.side) continue
     const key = q.side + q.line
@@ -101,7 +178,7 @@ export function annotated(hunks: ReturnType<typeof patchHunks>, notes: Discussio
     const lines = part.patch.slice(prefix.length + part.header.length + 1).split("\n")
     if (!lines.at(-1)) lines.pop()
     let body: string[] = []
-    function emit(comments: Discussion[]) {
+    function emit(comments: Annotation[]) {
       if (!body.length) return
       const header = "@@ -" + left + "," + (old - left) + " +" + right + "," + (next - right) + " @@"
       blocks.push({

@@ -22,7 +22,7 @@ test("Review opens on Home, shows net on-disk changes, switches sources and retu
   assert.notEqual(ui.background("timeout = 500"), ui.background("timeout = 2000"))
   await ui.press("?", /Review shortcuts/)
   await ui.press(esc, review)
-  await ui.press(enter, /PATCH\s+Tab Files/)
+  await ui.press(enter, /PATCH\s+Esc Tree\s+Tab Ask/)
   await ui.press("n", /Retry notes/)
   await ui.press("p", review)
   await ui.press(
@@ -63,6 +63,32 @@ test("Review opens on Home, shows net on-disk changes, switches sources and retu
   await ui.press(altE, /TREE\s+Enter/)
   await ui.press(altR, review)
   await ui.press(altR, (s) => s.includes("Ask anything") && !s.includes("STARGATE"))
+})
+test("local Review cycles panes, preserves drafts and sends pasted text only to the open session", async (t) => {
+  const box = await fixture(t, { receiver: true })
+  await feature(box.root)
+  await writeFile(join(box.home, "reply.json"), JSON.stringify({ accept: true }))
+  const ui = await terminal(t, box, 103, 24)
+  await ui.press(altR, review)
+  await ui.press(enter, /PATCH\s+Esc Tree/)
+  await ui.press("Vj", /VISUAL/)
+  await ui.press(esc, /PATCH\s+Esc Tree/)
+  await ui.press(esc, /▸ CHANGES/)
+  await ui.press("\t\t", /PROMPT\s+Enter Send/)
+  await ui.press(enter, /PROMPT/)
+  await ui.press("\x1b[200~Review this?\n/quit\x1b[201~", /\/quit/)
+  await ui.press("\t", (s) => s.includes("▸ CHANGES") && !s.includes("PROMPT"))
+  await ui.press(esc, /Stargate sandbox/)
+  await assert.rejects(box.read("outbox"), { code: "ENOENT" })
+  await ui.press(altR, review)
+  await ui.press("\x1b[Z", (s) => s.includes("PROMPT") && s.includes("/quit"))
+  await writeFile(join(box.home, "clipboard"), " More")
+  await ui.press("\x16", /\/quit More/)
+  await ui.press(enter, /Stargate sandbox/)
+  const sent = JSON.parse(await box.read("outbox"))
+  assert.equal(sent.text, "Review this?\n/quit More")
+  assert.equal(sent.active, sent.sessionID)
+  await assert.rejects(box.read("created"), { code: "ENOENT" })
 })
 test("local changes offer an editable commit prompt without changing Git or sending on open", async (t) => {
   const box = await fixture(t, { receiver: true })
@@ -149,6 +175,10 @@ test("Review from a subdirectory jumps between hunks and refreshes edits after a
   await save("edited")
   await ui.press("r", /first edited/)
   await ui.press("]", /last edited/)
+  await ui.press("G", /new 80/)
+  await ui.press("\t", (s) => s.includes("PROMPT") && s.includes("last edited") && s.includes("new 80"))
+  await ui.press("\x1b[Z", /PATCH\s+Esc Tree/)
+  await ui.press(esc, (s) => s.includes("▸ CHANGES") && s.includes("last edited"))
   await ui.press(esc, /Ask anything/)
 })
 test("Review explains unavailable comparisons and chooses a base explicitly", async (t) => {
@@ -183,8 +213,18 @@ test("Review comments on both sides, advances viewed files and sends only saved 
   await ui.press("c", /new 1–2/)
   await ui.press("Check both values" + enter + "Add a test", /Add a test/)
   await ui.press(f2, /2 pending/)
+  await ui.until(/You · Private note · new 1–2/)
+  assert.match(
+    ui.screen(),
+    /retries = 1[^]*You · Private note · old 1[^]*Keep this default\?[^]*timeout = 500/,
+  )
+  assert.match(
+    ui.screen(),
+    /timeout = 2000[^]*You · Private note · new 1–2[^]*Check both values[^]*Add a test/,
+  )
   await ui.press("m", (s) => s.includes("1/3 viewed") && s.includes("Retry notes"))
-  await ui.press("\t" + "c", /notes.md · file/)
+  await ui.press(esc, /▸ CHANGES/)
+  await ui.press("c", /notes.md · file/)
   await ui.press("Unfinished idea" + esc, /1 drafts?/)
   await ui.press("m", (s) => s.includes("2/3 viewed") && s.includes("function retry"))
   await ui.press("m", /Review summary/)
@@ -208,6 +248,51 @@ test("Review comments on both sides, advances viewed files and sends only saved 
   await ui.press("R", /Nothing to send/)
   assert.match(ui.screen(), /sent\s+All/)
 })
+test("reverse selection highlights the whole range and cards do not count as code in patch and file views", async (t) => {
+  const box = await fixture(t, { receiver: true })
+  await feature(box.root)
+  const ui = await terminal(t, box, 102, 24)
+  await ui.press(altR, review)
+  await ui.press("G", /function retry/)
+  await ui.press(enter + "j", /new 2/)
+  await ui.press("Vkc", /new 1–2/)
+  await ui.press("Please cover retries.\x13", /You · Private note · new 1–2/)
+  await ui.until(
+    (s) =>
+      s.includes("Please cover retries.") &&
+      !!ui.background("1 +") &&
+      ui.background("1 +") === ui.background("2 +") &&
+      ui.background("1 +") !== ui.background("3 +"),
+  )
+  await ui.press("jj", /new 3\b/)
+  await ui.press("f", (s) => s.includes("FILE") && s.includes("Please cover retries."))
+  assert.match(ui.screen(), /2\s+return true[^]*You · Private note · new 1–2[^]*3\s+}/)
+  await ui.press("G", /new 3\b/)
+  await ui.press("c", /retry.ts · new 3/)
+  await ui.press("Check the closing brace.\x13", /You · Private note · new 3\b/)
+  await ui.press("f", (s) => s.includes("PATCH") && s.includes("Check the closing brace."))
+  assert.match(ui.screen(), /Please cover retries./)
+  await assert.rejects(box.read("outbox"), { code: "ENOENT" })
+})
+
+test("oversized notes scroll in place with no loss of text or source coordinates", async (t) => {
+  const box = await fixture(t, { receiver: true })
+  await feature(box.root)
+  const ui = await terminal(t, box, 100, 22)
+  await ui.press(altR, review)
+  await ui.press(enter, /old 1\b/)
+  await ui.press("c", /Save locally/)
+  const text = Array.from({ length: 21 }, (_, i) => "Check item number " + (i + 1) + ".").join("\n")
+  await ui.press("\x1b[200~" + text + "\x1b[201~", /Check item number 21\./)
+  await ui.press("\x13", /You · Private note · old 1/)
+  await ui.until(/Check item number 1\./)
+  await ui.press("\x1b[6~", /Check item number 21\./)
+  assert.match(ui.screen(), /config.ts\s+·\s+old 1\b/)
+  await ui.press("\x1b[5~", /You · Private note · old 1/)
+  await ui.press("\x1b[6~", /Check item number 21\./)
+  await ui.press("j", /old 2\b/)
+})
+
 test("Review from Home keeps drafts, rejects a stale comment and starts a session only on send", async (t) => {
   const box = await fixture(t, { startHome: true, receiver: true })
   await feature(box.root)
@@ -297,6 +382,7 @@ test("Review waits across agent commits, shows final answers, follows up and ver
   assert.match(ui.screen(), /Addressed · verify/)
   assert.match(ui.screen(), /1 to verify/)
   await ui.until(/retries = 5/)
+  await ui.until(/You · Private note · old 1/)
   await ui.press(".", /Which timeout/)
   await ui.press(",", /Raised retry count/)
   await ui.press("z", (s) => s.includes("Which timeout") && !s.includes("to verify"))

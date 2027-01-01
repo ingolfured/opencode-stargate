@@ -86,7 +86,7 @@ src/auth/login.ts   new lines 17-19                         Draft
   19 + }
      | Distinguish an expired token from an unknown account.
      | Please include a test for each.
-     + Ctrl+Enter Save locally    Esc Keep draft    F1 Help
+     + Ctrl+Enter Save locally    Esc Keep draft    Ctrl+G Help
 ```
 
 - Show old or new side, path, range and selected text. Removed lines attach to the old side. Context lines default to the new side. A mixed-side selection needs an explicit side or a split into two notes. Reject selection across files, folded gaps or non-source rows.

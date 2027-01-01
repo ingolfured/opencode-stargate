@@ -24,13 +24,15 @@ Start `opencode` in your project and press **Alt+E** to browse files. You can do
 | **Alt+R** or `/sgr`       | Review commits and uncommitted changes together, then send comments to your agent |
 | **Alt+G** or `/sgg`       | Review a GitHub pull request and draft feedback                                   |
 
-Press **?** for shortcuts, **F1** while typing or **Esc** to go back. Features and shortcuts, especially GitHub review, may change. OpenCode’s own `/diff` stays available.
+Press **?** for shortcuts, **Ctrl+G** while typing or **Esc** to go back. Features and shortcuts, especially GitHub review, may change. OpenCode’s own `/diff` stays available.
 
 ![Stargate in OpenCode showing a file tree, fuzzy search, a branch diff and a private comment](documentation/media/tour.gif)
 
 [Explorer screenshot](documentation/media/explorer.png) · [Review screenshot](documentation/media/review.png) · [Optional tools and troubleshooting](documentation/installation.md)
 
 Git powers branch review, ripgrep (`rg`) powers search and Vim enables editing. File browsing works without them. See the [installation guide](documentation/installation.md#from-npm) to check for updates, pin a version or uninstall.
+
+**GitHub sign-in (development build)** · Press **Alt+G** in a GitHub repository. If you see **Signed out**, press **Alt+L** or click **Sign in**. Press **y** to copy the one-time code and **Enter** to open GitHub. Approve GitHub CLI in the browser. Your PR or search refreshes automatically. Public PRs remain readable without signing in, subject to GitHub’s anonymous limits. [Setup and troubleshooting](documentation/github.md#sign-in-from-opencode)
 
 ## Try it
 
@@ -40,7 +42,7 @@ With a native draft, Alt+E keeps OpenCode's move-to-end behaviour. Inside Explor
 
 Try this short walkthrough.
 
-1. Press `Ctrl+P` and type part of a filename. Use the arrows, `Ctrl+N` / `Ctrl+P` or the mouse wheel to preview each result. `Esc` restores your previous view. Press `Tab` on a text result to focus the reader. Press `Enter` instead to edit it directly in Vim. Images, PDFs and other supported external files open in the system’s default app, leaving the tree focused on that file.
+1. Press `Ctrl+P` and type part of a filename. Use the arrows, `Ctrl+N` / `Ctrl+P` or the mouse wheel to preview each result. `Esc` restores your previous view. Press `Tab` on a text result to focus the reader. Press `Enter` to read rendered Markdown or to edit other text files in Vim. Images, PDFs and other supported external files open in the system’s default app, leaving the tree focused on that file.
 2. Search within the file with `/`. Accept a match and use `n` or `N` to cycle.
 3. Press `V`, move with `j` and `k`, then press `y` to copy the original lines.
 4. Press `Tab` once from the reader to focus the prompt. Paste with `Ctrl+V` or your terminal's paste shortcut. Type a question and press `Enter`. From Home this starts a session in the original directory. In a chat it continues that session. Stargate closes after acceptance. To keep the draft for later, press `Esc`.
@@ -56,7 +58,8 @@ Stargate falls back to the remote’s default branch when `origin/master` is mis
 
 | Keys                 | Action                                                                                                                       |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `Enter` / `Tab`      | Switch between the tree and the patch                                                                                        |
+| `Enter`, `Esc`       | Read the selected patch, return to the same tree row                                                                         |
+| `Tab`, `Shift+Tab`   | Cycle tree → reader → private prompt → tree, or reverse                                                                      |
 | `n` / `p`, `]` / `[` | Jump to the next or previous file or change within a file                                                                    |
 | `Ctrl+P` or `/`      | Search changed files                                                                                                         |
 | `f`, `v`             | Toggle file and patch, or switch unified and split layout when space allows                                                  |
@@ -64,9 +67,11 @@ Stargate falls back to the remote’s default branch when `origin/master` is mis
 | `u`                  | Show only remaining files, comparing each with its last viewed version where available. Press again for the full comparison. |
 | `gs`, `r`            | Inspect upstream and base counts, or refresh and fetch                                                                       |
 | `?`, `Alt+E`         | Show shortcuts or switch to Explorer                                                                                         |
-| `Esc`, `Alt+R`       | Dismiss a menu or leave Review                                                                                               |
+| `Esc`, `Alt+R`       | Back one level or leave Review from the tree. Alt+R toggles local Review                                                     |
 
 Press `d` for **All changes**, **GitHub PR** or **More**. Local PR fixes appear when available. **More** includes Committed, Uncommitted, Staged and the base branch. Last turn requires a session and Since last review requires a saved checkpoint.
+
+In local and GitHub Review, press `Tab` from the reader to ask OpenCode a private question. `Enter` sends only your text and opens the conversation. `Esc` keeps the draft and returns to the tree. Review notes and GitHub comments stay separate.
 
 If Review shows an uncommitted changes warning, click it or press `d c` to edit a suggested commit request. Enter sends the prompt to the agent, Esc cancels. Stargate leaves Git untouched.
 
@@ -76,14 +81,18 @@ Review limits comparisons to 10,000 changed paths. Very long lines and patches o
 
 Press **Alt+G** or **/sgg** to open the current branch’s PR. If there’s no single match, the PR picker opens automatically. Use **d** then **g** to switch PRs.
 
-The tree starts with **Description.md**, **Discussion** and **Commits**. Press `m` to switch between rendered Markdown and source, `t` for discussion or `n` to jump straight to the first changed file. Inline comments appear below their lines in the PR diff.
+The tree starts with **Description.md**, **Discussion** and **Commits**. The commit list loads in the background. On the description, press `m` to switch between rendered Markdown and source, `t` for discussion or `n` to jump straight to the first changed file.
+
+In Review, select or hover over a Markdown file to see rendered changes. Press `Enter` to scroll, `M` to toggle the source diff and `m` to mark the file viewed. Use `Ctrl+K` for review actions and `Ctrl+O` or right-click for the current item.
+
+Your inline comments appear below the last selected line. A green background marks each line number in the range. In GitHub Review, `c` creates a **GitHub draft** and `C` creates a **private note** for the agent. Long comments wrap automatically. If a comment fills the screen, use `j` and `k` to scroll through it.
 
 In the [PR picker](documentation/github.md), press **Ctrl+R** to see open PRs awaiting your review, most recently updated first. Press it again to return. Type to fuzzy find. Press `@` for suggested authors, `Tab` for state, `Ctrl+A` for your PRs or others, `Ctrl+F` for GitHub text search and `Ctrl+L` for more results.
 
 **In the development build** (npm 0.0.1 can only read GitHub PRs)
 
-1. Press **c** on a file or line, or **V** then **c** on a range. **F2** saves locally.
-2. Press **S**, then **c** Comment, **a** Approve or **r** Request changes. If prompted, write your message and press **F2**.
+1. Press **c** on a file or line, or **V** then **c** on a range. **Ctrl+S** saves locally.
+2. Press **S**, then **c** Comment, **a** Approve or **r** Request changes. If prompted, write your message and press **Ctrl+S**.
 3. Check the preview. **Ctrl+Enter** or **:publish** posts to GitHub. **Esc** goes back.
 
 In **Discussion**, press **Space** to pick comments for your agent or **C** for private instructions. **R** then **P** previews the request. On a matching checkout, **Alt+R** shows local fixes after the agent finishes. **a** opens [replies, reactions and thread actions](documentation/github.md#reply-to-a-conversation). Agent replies stay private until you verify the fixes, push the commits and confirm each preview.
@@ -93,7 +102,7 @@ Stargate uses `GH_TOKEN`, `GITHUB_TOKEN` or the GitHub CLI login, in that order.
 ### Leave private feedback in local Review
 
 1. Press `c` on a file or line. To comment on a range, press `V`, move and press `c`.
-2. Save locally with `F2` or `Ctrl+Enter`. Press `m` to mark a file viewed.
+2. Save locally with `Ctrl+S` or `Ctrl+Enter`. Press `m` to mark a file viewed.
 3. Press `R` for the summary, then `P` to inspect the exact outgoing message. From the summary, `Ctrl+Enter` sends it to your agent. Home creates a session only on send. Your comments and excerpts may reach your model provider.
 4. Reopen with `Alt+R`. Review waits for the entire agent turn, including retries and commits. Check the diff, inspect the test report with `R` then `T` and press `z` to resolve a thread.
 
@@ -103,9 +112,9 @@ The [feedback guide](documentation/feedback.md) covers drafts, local storage, sn
 
 ### Read Markdown or edit a file
 
-Highlight a Markdown file to see headings, lists, tables and code in the preview. Press `Tab` to browse with `j/k`, `Ctrl+D/U`, `gg` and `G`. Press `m` in the tree or reader to switch between the rendered document and source in the same pane. Search in the reader jumps to the matching source line. In source view you can select and copy the original Markdown.
+Highlight a Markdown file to see headings, lists, tables and code in the preview. Press `Enter` or `Tab` to browse with `j/k`, `Ctrl+D/U`, `gg` and `G`. Press `m` in the tree or reader to switch between the rendered document and source in the same pane. Search in the reader jumps to the matching source line. In source view you can select and copy the original Markdown.
 
-Press `Enter` in the tree, file picker or reader to open a local text file in Vim, including empty files. The embedded editor uses OpenCode’s palette. Press `i` to insert, `Esc` for Normal mode, `:w` to save and `:q` to quit. `:wq` saves and quits. The tree stays on the file and its preview refreshes. Just browsing never launches Vim.
+In the Markdown reader, press `e` or `Enter` to edit the local source in Vim. Other text files, including empty files, open directly in Vim with `Enter`. The embedded editor uses OpenCode’s palette. Press `i` to insert, `Esc` for Normal mode, `:w` to save and `:q` to quit. `:wq` saves and quits. The tree stays on the file and its preview refreshes. Just browsing never launches Vim.
 
 Large or incomplete Markdown previews show highlighted source to keep navigation responsive. Full rendering is limited to 131,072 characters and 2,000 lines, with a 32 KiB read limit in fuzzy results.
 
@@ -113,11 +122,11 @@ Large or incomplete Markdown previews show highlighted source to keep navigation
 
 | Where          | Keys                                        | What happens                                                                                                   |
 | -------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Navigation     | `?` or `F1`                                 | Scrollable help for the current mode. In text inputs use F1.                                                   |
+| Navigation     | `?` or `Ctrl+G`                             | Scrollable help for the current mode. In text inputs use Ctrl+G.                                               |
 | All panes      | `Tab`, `Shift+Tab`                          | Tree → reader → prompt, or backwards                                                                           |
 | Navigation     | `Esc`, `:q` then Enter                      | Back one layer, or leave Explorer                                                                              |
 | Navigation     | `Ctrl+C`                                    | Cancel the current layer. Stay in Explorer from Normal.                                                        |
-| Tree           | `j k` / arrows, `h l`, `Enter`              | Preview, collapse or expand, edit text in Vim or open media                                                    |
+| Tree           | `j k` / arrows, `h l`, `Enter`              | Preview, toggle folders, read Markdown, edit other text or open media                                          |
 | PDF preview    | `←` / `→` or wheel over the preview         | Previous or next page in the tree, reader and fuzzy file search                                                |
 | Tree or reader | `o` or `Ctrl+O`                             | Open the file in your system’s default app. In search results use `Ctrl+O` on the highlighted file.            |
 | Tree           | `C`, `Backspace`, `U`, `:root`              | Browse a folder, go up, go up keeping it open, reset to the session directory                                  |

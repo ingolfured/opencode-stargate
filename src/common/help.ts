@@ -14,8 +14,8 @@ export function fitHints(actions: string[], width: number) {
 const paging: Hint = ["Ctrl+D / Ctrl+U", "Half page down / up"]
 const pdf: Hint = ["← → / Wheel on PDF", "Previous / next PDF page"]
 const common: Hint[] = [
-  ["Tab / Shift+Tab", "Switch pane forward / back"],
-  ["Esc / :q", "Back one layer / exit to chat"],
+  ["Tab / Shift+Tab", "Tree → reader → prompt / reverse"],
+  ["Esc / :q", "Back to tree, then close / exit to chat"],
   ["Alt+E / /sge", "Toggle Explorer"],
   ["Ctrl+C", "Cancel a layer or stay here"],
   ["Ctrl+P", "Fuzzy file search"],
@@ -23,12 +23,12 @@ const common: Hint[] = [
   ["r", "Refresh files and fetch Git"],
   ["Alt+R", "Switch to Review"],
   ["Alt+G", "Open the current PR or pick one"],
-  ["? / F1", "Show or hide shortcuts"],
+  ["? / Ctrl+G", "Show or hide shortcuts"],
 ]
 const keys: Record<Pane | Picker | "visual" | "markdown", Hint[]> = {
   tree: [
-    ["F4 / right-click", "Actions on this item or selected group"],
-    ["Enter", "Edit text in Vim, open media or toggle folder"],
+    ["Ctrl+K / right-click", "Actions on this item or selected group"],
+    ["Enter", "Read Markdown, edit code, open media or toggle folder"],
     ["Space", "Mark or unmark and step down"],
     pdf,
     ["Tab", "Read preview or ask about marked paths"],
@@ -60,8 +60,8 @@ const keys: Record<Pane | Picker | "visual" | "markdown", Hint[]> = {
     ["[ / ]", "Narrow / widen the tree"],
   ],
   reader: [
-    ["Ctrl+click / gd", "Follow a name · f Follow · R Refs · F7/F8 History"],
-    ["F4 / K", "Actions / type and docs · :outline Symbols"],
+    ["Ctrl+click / gd", "Follow a name · f Follow · R Refs · Ctrl+Left/Ctrl+Right History"],
+    ["Ctrl+K / K", "Actions / type and docs · :outline Symbols"],
     ["V / v", "Select lines / characters"],
     ["yy", "Copy the current line"],
     ["gd / gr", "Peek definition / references"],
@@ -100,12 +100,12 @@ const keys: Record<Pane | Picker | "visual" | "markdown", Hint[]> = {
   prompt: [
     ["Ctrl+P", "Preview private message or remove paths"],
     ["Enter", "Send and open the conversation"],
-    ["Esc / Ctrl+C", "Keep draft and go back"],
+    ["Esc", "Keep draft and return to the tree"],
     ["Ctrl+U", "Remove marked paths if present"],
     ["Ctrl+V", "Paste clipboard text"],
     ["Shift+Enter", "Insert a newline"],
     ["Tab", "Keep draft and go to the tree"],
-    ["F1", "Help · ? enters text"],
+    ["Ctrl+G", "Help · ? enters text"],
   ],
   command: [
     [":q", "Exit Stargate"],
@@ -139,7 +139,7 @@ export function hints(state: keyof typeof keys): Hint[] {
       ["↑ ↓ / Ctrl+P Ctrl+N", state === "file" ? "Move and preview results" : "Previous / next result"],
       paging,
       ["Ctrl+W", "Clear query"],
-      ["F1", "Toggle this help"],
+      ["Ctrl+G", "Toggle this help"],
     ]
   return [
     ...keys[state].slice(0, 2),
