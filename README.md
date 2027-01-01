@@ -1,20 +1,18 @@
 # OpenCode Stargate
 
-Explore files, review a branch and ask your agent to fix selected lines, all in the OpenCode terminal.
+Browse files, review pull requests and ask your agent to fix selected lines in the OpenCode terminal.
 
-**[0.0.1 on npm](https://www.npmjs.com/package/opencode-stargate/v/0.0.1) · Early preview · Linux · tested on OpenCode 2.6.7 and 2.7.0**
-
-**Working from this checkout?** The [development walkthrough](documentation/workflows.md) covers right-click menus, following code, investigating checks and preparing a pull request. These additions are local preview features beyond npm 0.0.1.
+**0.0.2 · Early preview · Linux · tested on OpenCode 2.6.7 and 2.7.0**
 
 ## Installation
 
 Run this once in your terminal to install Stargate across your OpenCode projects.
 
 ```sh
-opencode plugin add opencode-stargate@next
+opencode plugin add opencode-stargate
 ```
 
-**Include `@next`** to install the preview. OpenCode handles the configuration. You don't need a separate Node.js installation or an npm account.
+No separate Node.js installation or npm account is required. [Upgrading from `@next` or seeing the npm placeholder?](documentation/installation.md#switch-from-next)
 
 Start `opencode` in your project and press **Alt+E** to browse files. You can do this before sending your first message.
 
@@ -28,11 +26,11 @@ Press **?** for shortcuts, **Ctrl+G** while typing or **Esc** to go back. Featur
 
 ![Stargate in OpenCode showing a file tree, fuzzy search, a branch diff and a private comment](documentation/media/tour.gif)
 
-[Explorer screenshot](documentation/media/explorer.png) · [Review screenshot](documentation/media/review.png) · [Optional tools and troubleshooting](documentation/installation.md)
+[Explorer screenshot](documentation/media/explorer.png) · [Private note](documentation/media/review.png) · [GitHub PR](documentation/media/github.png) · [Walkthrough](documentation/workflows.md) · [Optional tools and troubleshooting](documentation/installation.md)
 
 Git powers branch review, ripgrep (`rg`) powers search and Vim enables editing. File browsing works without them. See the [installation guide](documentation/installation.md#from-npm) to check for updates, pin a version or uninstall.
 
-**GitHub sign-in (development build)** · Open **Alt+R → Ctrl+K** in a GitHub repository. If you see **Signed out**, click **Sign in** or choose **Ctrl+K → Sign in to GitHub**. Press **y** to copy the one-time code and **Enter** to open GitHub. Approve GitHub CLI in the browser. Your PR or search refreshes automatically. Public PRs remain readable without signing in, subject to GitHub’s anonymous limits. [Setup and troubleshooting](documentation/github.md#sign-in-from-opencode)
+**GitHub sign-in** · Open **Alt+R → Ctrl+K** in a GitHub repository. If you see **Signed out**, click **Sign in** or choose **Ctrl+K → Sign in to GitHub**. Press **y** to copy the one-time code and **Enter** to open GitHub. Approve GitHub CLI in the browser. Your PR or search refreshes automatically. Public PRs remain readable without signing in, subject to GitHub’s anonymous limits. [Setup and troubleshooting](documentation/github.md#sign-in-from-opencode)
 
 ## Try it
 
@@ -91,10 +89,10 @@ Your inline comments appear below the last selected line. A green background mar
 
 In the [PR picker](documentation/github.md), press **Ctrl+R** to see open PRs awaiting your review, most recently updated first. Press it again to return. Type to fuzzy find. Press `@` for suggested authors, `Tab` for state, `Ctrl+A` for your PRs or others, `Ctrl+F` for GitHub text search and `Ctrl+L` for more results.
 
-**In the development build** (npm 0.0.1 can only read GitHub PRs)
+**Submit a GitHub review**
 
 1. Press **c** on a file or line, or **V** then **c** on a range. **Ctrl+S** saves locally.
-2. Press **S**, then **c** Comment, **a** Approve or **r** Request changes. If prompted, write your message and press **Ctrl+S**.
+2. Press **Shift+S**, then **c** Comment, **a** Approve or **r** Request changes. If prompted, write your message and press **Ctrl+S**.
 3. Check the preview. **Ctrl+Enter** or **:publish** posts to GitHub. **Esc** goes back.
 
 In **Discussion**, press **Space** to pick comments for your agent or **C** for private instructions. **R** then **P** previews the request. On a matching checkout, **Alt+R** shows local fixes after the agent finishes. **a** opens [replies, reactions and thread actions](documentation/github.md#reply-to-a-conversation). Agent replies stay private until you verify the fixes, push the commits and confirm each preview.
@@ -180,4 +178,4 @@ Click a folder or file in the tree, click the reader to focus it, and scroll the
 
 Pull requests are welcome. See [Contributing](https://github.com/ingolfured/opencode-stargate/blob/master/CONTRIBUTING.md) for setup and checks.
 
-[Documentation](https://github.com/ingolfured/opencode-stargate/tree/master/documentation) · [Keyboard design](https://github.com/ingolfured/opencode-stargate/blob/master/documentation/design/interaction.md) · [MIT licence](LICENSE)
+[Changelog](CHANGELOG.md) · [Documentation](https://github.com/ingolfured/opencode-stargate/tree/master/documentation) · [Keyboard design](https://github.com/ingolfured/opencode-stargate/blob/master/documentation/design/interaction.md) · [MIT licence](LICENSE)

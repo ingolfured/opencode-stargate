@@ -1,8 +1,8 @@
 # Stay in OpenCode
 
-[Development preview](../README.md) · [User stories](design/user-stories.md) · [GitHub review](github.md)
+[Stargate](../README.md) · [User stories](design/user-stories.md) · [GitHub review](github.md)
 
-This walkthrough applies to the combined development build. The published 0.0.1 package predates these controls.
+This walkthrough covers Stargate 0.0.2. [Upgrading from the first preview?](installation.md#switch-from-next)
 
 ## Start with a file
 

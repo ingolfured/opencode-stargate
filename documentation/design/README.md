@@ -4,7 +4,7 @@
 
 Revision 1.1 · Local preview · OpenCode 2.6.7 baseline · MIT
 
-**[User stories](user-stories.md)** cover file actions, following code across files, agent feedback and both sides of a GitHub review. The [development walkthrough](../workflows.md) describes what to try in the combined preview and where each feature stops.
+**[User stories](user-stories.md)** cover file actions, following code across files, agent feedback and both sides of a GitHub review. The [walkthrough](../workflows.md) describes what to try and where each feature stops.
 
 ## Current entry points
 
@@ -19,7 +19,7 @@ Revision 1.1 · Local preview · OpenCode 2.6.7 baseline · MIT
 
 Both commands open fullscreen with tree focus. The requested view always wins over the last view used. The native transcript and regular sidebar return on exit. Feedback lives inside Review. No GitHub PR, push or third mode is required.
 
-**GitHub review.** Alt+R shows local changes and looks up the branch’s PR in the background. Use **d p** for the published patch and **d a** for local changes. **d g** or **/sgg** opens the picker. In a PR patch, `c` drafts a GitHub review and `C` leaves a private agent note. The [GitHub guide](../github.md) covers the PR tree, submission and replies in the development build.
+**GitHub review.** Alt+R shows local changes and looks up the branch’s PR in the background. Use **d p** for the published patch and **d a** for local changes. **d g** or **/sgg** opens the picker. In a PR patch, `c` drafts a GitHub review and `C` leaves a private agent note. The [GitHub guide](../github.md) covers the PR tree, submission and replies.
 
 **Reading guide.** [Design decisions](decisions.md) are recorded. The [keyboard guide](interaction.md) covers focus and search. The [review rules](review.md) define comparison endpoints and submission. The [engineering plan](engineering.md) lists host constraints, prototype gates and acceptance checks. Screens use fictional data and describe the intended experience.
 
