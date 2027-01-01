@@ -75,9 +75,11 @@ async function checked(repo: Comparison, pull: Pull, event: Decision, signal: Ab
         "Content-Type": "application/json",
       },
       body: JSON.stringify(payload),
-    }).catch(() => {
-      throw Error(unknown)
     })
+      .finally(invalidateViews)
+      .catch(() => {
+        throw Error(unknown)
+      })
     try {
       await client.observe(route ? "core" : "graphql", response)
     } catch (e) {

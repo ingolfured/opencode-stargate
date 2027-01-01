@@ -787,3 +787,26 @@ test("PR history verifies immutable revisions, keeps sensitive patches hidden an
   data["pulls/42"].head.sha = sha
   await assert.rejects(pullCommits(pull, signal), /PR changed/)
 })
+
+test("a delayed pre-write response cannot repopulate a cleared PR cache", async (t) => {
+  const { repo, data } = await setup(t)
+  const path = "commits/" + repo.head + "/check-runs",
+    original = data[path]
+  const started = Promise.withResolvers(),
+    gate = Promise.withResolvers()
+  data[path] = async () => {
+    started.resolve()
+    await gate.promise
+    return Response.json(original)
+  }
+  const old = github(repo, 42, signal)
+  await Promise.race([started.promise, old.then(() => assert.fail("expected a pending check"))])
+  invalidateViews()
+  gate.resolve()
+  await old
+  data[path] = original
+  data["pulls/42"].title = "Updated after write"
+  const now = await github(repo, 42, signal, undefined, true)
+  assert.equal(now.pull.title, "Updated after write")
+  assert.equal(now.pull.cachedAt, undefined)
+})

@@ -93,3 +93,14 @@ test("a PR can be composed, rendered and checked with an explicit preview and no
   await assert.rejects(box.read("actions"), { code: "ENOENT" })
   await assert.rejects(box.read("published"), { code: "ENOENT" })
 })
+
+test("a failed existing PR lookup cannot offer a new PR draft", async (t) => {
+  const { ui, box, data } = await project(t, true)
+  data.limit = "pulls"
+  await writeFile(join(box.home, "github.json"), JSON.stringify(data))
+  await ui.press("\x1br", /timeout = 2000/)
+  await ui.press(":pr\r", (s) => s.includes("GitHub rate limit") || s.includes("Edit PR draft"))
+  assert.match(ui.screen(), /GitHub rate limit/)
+  assert.doesNotMatch(ui.screen(), /Edit PR draft/)
+  await assert.rejects(box.read("actions"), { code: "ENOENT" })
+})

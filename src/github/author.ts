@@ -81,9 +81,11 @@ export async function branchReport(repo: Repo, base: string, signal: AbortSignal
     (dirty.trimEnd() || "Clean")
   return { body, sha, published, commits, dirty, local }
 }
-export async function existing(repo: Repo, signal: AbortSignal) {
-  const slug = await remote(repo, signal)
-  const client = await api(slug, signal)
+export async function existing(repo: Repo, signal: AbortSignal, slug?: string) {
+  slug ??= await remote(repo, signal)
+  return findExisting(repo, slug, await api(slug, signal))
+}
+async function findExisting(repo: Repo, slug: string, client: Awaited<ReturnType<typeof api>>) {
   const data = await client.read<Details[]>(
     "/pulls?state=open&head=" + encodeURIComponent(slug.split("/")[0] + ":" + repo.branch),
   )
@@ -144,18 +146,19 @@ export function reviewers(plan: Plan) {
 }
 // Build the identity twice, before showing a preview and on explicit confirmation.
 // Never keep a token or executable promise in a saved draft.
-export async function prepare(repo: Repo, plan: Plan, signal: AbortSignal) {
+export async function prepare(repo: Repo, plan: Plan, signal: AbortSignal, expectedSlug?: string) {
   plan = { ...plan }
   const names = reviewers(plan)
-  const slug = await remote(repo, signal),
-    token = await credential(signal)
+  const slug = await remote(repo, signal)
+  if (expectedSlug && slug !== expectedSlug) throw Error("GitHub repository changed · reopen the draft")
+  const token = await credential(signal)
   if (!token) throw Error("Sign in to GitHub to publish")
   const client = await api(slug, signal, token)
   const branch = async (ref: string) =>
     (await client.read<{ commit: { sha: string } }>("/branches/" + encodeURIComponent(ref))).value.commit.sha
   const [account, prior, head, base, report] = await Promise.all([
     client.read<{ login: string }>("/user"),
-    existing(repo, signal),
+    findExisting(repo, slug, client),
     branch(repo.branch),
     branch(plan.base),
     branchReport(repo, plan.base, signal),
@@ -225,7 +228,7 @@ export async function prepare(repo: Repo, plan: Plan, signal: AbortSignal) {
           "User-Agent": "opencode-stargate",
         },
         body: JSON.stringify(payload),
-      })
+      }).finally(invalidateViews)
       await client.observe(path ? "core" : "graphql", response)
       if (!response.ok) throw Error("GitHub rejected the request (" + response.status + ")")
       return (await response.json()) as T

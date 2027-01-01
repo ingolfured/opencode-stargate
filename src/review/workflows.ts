@@ -26,7 +26,7 @@ import {
   prLink,
   type Run,
 } from "../github/investigate.js"
-import { verifyPull, commitFiles, pullCommits } from "../github/pulls.js"
+import { verifyPull, commitFiles, pullCommits, remote } from "../github/pulls.js"
 import { changes, fingerprint, type Seen } from "./catchup.js"
 import { digest, type Book, type ReplyDraft, replySource } from "./feedback.js"
 import type { Page } from "./tree.js"
@@ -166,7 +166,9 @@ export function workflows(p: Input) {
       return {
         title: "Checks · " + pr.head.slice(0, 9),
         body:
-          pr.ci + (partial ? " · partial results" : "") + (runs.length ? "" : "\nNo check runs available"),
+          (runs.length
+            ? runs.length + " check run" + (runs.length === 1 ? "" : "s")
+            : "No check runs available") + (partial ? " · partial results" : ""),
         items: runs.map((run) => ({
           name: (run.conclusion ?? run.status) + "  " + run.name,
           run: () => job(s, pr, run),
@@ -370,122 +372,121 @@ export function workflows(p: Input) {
     })
   }
   function author(s: Comparison, reload = false) {
-    const id = JSON.stringify([s.root, s.branch, s.head])
-    const sessionPlan = plans.get(id)
-    const base = baseName(s, s.scope === "branch" || s.scope === "committed" ? s.base : s.defaultBase)
-    if (sessionPlan && !reload) return display(sessionPlan)
-    function display(plan: Plan): void {
-      if (!plans.has(id) && plans.size >= 12) plans.delete(plans.keys().next().value!)
-      plans.set(id, plan)
-      const change = (field: "title" | "body" | "reviewers" | "base", title: string) => ({
-        name: title + "…",
-        run: () => ui.edit(title, plan[field], (text) => display({ ...plan, [field]: text.trim() })),
-      })
-      const items: Choice[] = [
-        change("title", "Edit title"),
-        change("body", "Edit Markdown"),
-        change("base", "Base branch"),
-      ]
-      const tests = p.book().run?.tests
-      if (tests?.length)
-        items.push({
-          name: "Inspect reported tests…",
-          run: () =>
-            ui.open({
-              title: "Verify commands and remove private details",
-              body: testSummary(tests),
-              items: [
-                {
-                  name: "Append to local draft",
-                  run: () =>
-                    display({
-                      ...plan,
-                      body:
-                        plan.body + "\n\n## Agent-reported tests · verify revision\n\n" + testSummary(tests),
-                    }),
-                },
-                { name: "Keep draft unchanged", run: () => display(plan) },
-              ],
-            }),
-        })
-      if (!plan.original || plan.original.draft)
-        items.push({
-          name: plan.draft ? "Switch to ready for review" : "Switch to draft",
-          run: () => display({ ...plan, draft: !plan.draft }),
-        })
-      items.push(
-        change("reviewers", "Reviewers"),
-        {
-          name: "Render Markdown",
-          run: () =>
-            ui.open({
-              title: plan.title,
-              body: plan.body,
-              markdown: p.syntax(),
-              items: [{ name: "Back to draft", run: () => display(plan) }],
-            }),
-        },
-        { name: "Copy title and description", run: () => copyText(plan.title + "\n\n" + plan.body) },
-        { name: "Review branch contents", run: () => report(s, plan.base) },
-        {
-          name: "Preview GitHub submission…",
-          run: () =>
-            ui.load("Verifying account and branches", async (signal) => {
-              const preview = await prepare(s, plan, signal)
-              return {
-                title: "Public GitHub preview",
-                body: preview.summary,
-                items: [],
-                publish: async () => {
-                  const check = AbortSignal.timeout(45000)
-                  const latest = await prepare(s, plan, check)
-                  if (!p.active()) throw Error("Session changed")
-                  const number = await latest.publish(preview.key)
-                  plans.delete(id)
-                  notice("Saved PR #" + number)
-                  if (p.active()) p.route(number)
-                },
-              }
-            }),
-        },
-        {
-          name: "Reload from GitHub…",
-          run: () =>
-            ui.menu("Replace local draft?", [
-              { name: "Keep editing", run: () => display(plan) },
-              { name: "Reload", run: () => author(s, true) },
-            ]),
-        },
-      )
-      ui.open({
-        title:
-          (plan.original ? "Update #" + plan.original.number : "New PR") +
-          " · " +
-          (plan.draft ? "Draft" : "Ready") +
-          " · " +
-          s.branch +
-          " → " +
-          plan.base,
-        body:
-          plan.title +
-          "\n" +
-          (plan.reviewers ? "Reviewers · " + plan.reviewers + "\n" : "") +
-          "\n" +
-          plan.body,
-        items,
-      })
-    }
     void ui.load("Preparing PR", async (signal) => {
-      const pr = await existing(s, signal).catch(() => undefined)
+      const slug = await remote(s, signal)
+      const id = JSON.stringify([slug, s.root, s.branch, s.head])
+      const sessionPlan = plans.get(id)
+      const editor = (plan: Plan) => draftEditor(s, slug, id, plan)
+      if (sessionPlan && !reload) return editor(sessionPlan)
+      const base = baseName(s, s.scope === "branch" || s.scope === "committed" ? s.base : s.defaultBase)
+      const pr = await existing(s, signal, slug)
       const info = await branchReport(s, pr?.base.ref ?? base, signal)
       const plan = draftPlan(base, info.commits, [], pr)
       if (!pr && info.dirty) plan.body += "\n\nLocal edits are excluded from this draft."
       return {
         title: "Prepare PR · " + (pr ? "existing #" + pr.number : "local comparison"),
         body: info.body,
-        items: [{ name: "Edit PR draft", run: () => display(plan) }],
+        items: [{ name: "Edit PR draft", run: () => ui.open(editor(plan)) }],
       }
     })
+  }
+  function draftEditor(s: Comparison, slug: string, id: string, plan: Plan) {
+    const display = (next: Plan): void => ui.open(draftEditor(s, slug, id, next))
+    if (!plans.has(id) && plans.size >= 12) plans.delete(plans.keys().next().value!)
+    plans.set(id, plan)
+    const change = (field: "title" | "body" | "reviewers" | "base", title: string) => ({
+      name: title + "…",
+      run: () => ui.edit(title, plan[field], (text) => display({ ...plan, [field]: text.trim() })),
+    })
+    const items: Choice[] = [
+      change("title", "Edit title"),
+      change("body", "Edit Markdown"),
+      change("base", "Base branch"),
+    ]
+    const tests = p.book().run?.tests
+    if (tests?.length)
+      items.push({
+        name: "Inspect reported tests…",
+        run: () =>
+          ui.open({
+            title: "Verify commands and remove private details",
+            body: testSummary(tests),
+            items: [
+              {
+                name: "Append to local draft",
+                run: () =>
+                  display({
+                    ...plan,
+                    body:
+                      plan.body + "\n\n## Agent-reported tests · verify revision\n\n" + testSummary(tests),
+                  }),
+              },
+              { name: "Keep draft unchanged", run: () => display(plan) },
+            ],
+          }),
+      })
+    if (!plan.original || plan.original.draft)
+      items.push({
+        name: plan.draft ? "Switch to ready for review" : "Switch to draft",
+        run: () => display({ ...plan, draft: !plan.draft }),
+      })
+    items.push(
+      change("reviewers", "Reviewers"),
+      {
+        name: "Render Markdown",
+        run: () =>
+          ui.open({
+            title: plan.title,
+            body: plan.body,
+            markdown: p.syntax(),
+            items: [{ name: "Back to draft", run: () => display(plan) }],
+          }),
+      },
+      { name: "Copy title and description", run: () => copyText(plan.title + "\n\n" + plan.body) },
+      { name: "Review branch contents", run: () => report(s, plan.base) },
+      {
+        name: "Preview GitHub submission…",
+        run: () =>
+          ui.load("Verifying account and branches", async (signal) => {
+            const preview = await prepare(s, plan, signal, slug)
+            return {
+              title: "Public GitHub preview",
+              body: preview.summary,
+              items: [],
+              publish: async () => {
+                const check = AbortSignal.timeout(45000)
+                const latest = await prepare(s, plan, check, slug)
+                if (!p.active()) throw Error("Session changed")
+                const number = await latest.publish(preview.key)
+                plans.delete(id)
+                notice("Saved PR #" + number)
+                if (p.active()) p.route(number)
+              },
+            }
+          }),
+      },
+      {
+        name: "Reload from GitHub…",
+        run: () =>
+          ui.menu("Replace local draft?", [
+            { name: "Keep editing", run: () => display(plan) },
+            { name: "Reload", run: () => author(s, true) },
+          ]),
+      },
+    )
+    return {
+      title:
+        (plan.original ? "Update #" + plan.original.number : "New PR") +
+        " · " +
+        (plan.draft ? "Draft" : "Ready") +
+        " · " +
+        s.branch +
+        " → " +
+        plan.base,
+      body:
+        plan.title + "\n" + (plan.reviewers ? "Reviewers · " + plan.reviewers + "\n" : "") + "\n" + plan.body,
+      items,
+    }
   }
   function report(s: Comparison, base = baseName(s, s.defaultBase)) {
     return ui.load("Branch contents", async (signal) => {

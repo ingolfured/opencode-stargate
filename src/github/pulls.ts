@@ -364,8 +364,11 @@ export class PullChoiceRequired extends Error {}
 // worktree and revision, and keep switching between a few PRs inexpensive.
 type Snapshot = { time: number; view: Comparison & { pull: Pull } }
 const recent = new Map<string, Snapshot>()
+// Checks and discussion can finish after a write has invalidated the view.
+let viewGeneration = 0
 const lifetime = 3600000
 export function invalidateViews() {
+  viewGeneration++
   recent.clear()
 }
 
@@ -419,6 +422,7 @@ async function loadPull(
   saved?: Snapshot,
   onUpdate?: (original: Pull, updated: Pull) => void,
 ): Promise<Comparison> {
+  const generation = viewGeneration
   const { read, list, authenticated } = client
   let match: Summary | undefined
   let id = chosen
@@ -607,7 +611,7 @@ async function loadPull(
       update({ loadingDiscussion: false, approvals: "Refresh discussion · r" }, ["discussion"]),
     ),
   ]).then(() => {
-    if (!signal.aborted && !current.incomplete.length) {
+    if (generation === viewGeneration && !signal.aborted && !current.incomplete.length) {
       recent.delete(key)
       if (recent.size >= 3) recent.delete(recent.keys().next().value!)
       recent.set(key, { time: Date.now(), view: { ...view, pull: current } })
