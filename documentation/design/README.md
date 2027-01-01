@@ -4,6 +4,8 @@
 
 Revision 1.1 · Local preview · OpenCode 2.6.7 baseline · MIT
 
+**[User stories](user-stories.md)** cover file actions, following code across files, agent feedback and both sides of a GitHub review. The [development walkthrough](../workflows.md) describes what to try in the combined preview and where each feature stops.
+
 ## Current entry points
 
 | | 1 · Explorer | 2 · Review |
@@ -17,7 +19,7 @@ Revision 1.1 · Local preview · OpenCode 2.6.7 baseline · MIT
 
 Both commands open fullscreen with tree focus. The requested view always wins over the last view used. The native transcript and regular sidebar return on exit. Feedback lives inside Review. No GitHub PR, push or third mode is required.
 
-**Milestone 3 · Read-only GitHub preview.** `Alt+G` or `/sgg` opens the current branch’s pull request directly, with CI status first. Review also offers GitHub pull requests in its `d` source picker. Both routes use the same diff viewer. [Keyboard behaviour](interaction.md#github-access) covers how the two routes work together.
+**GitHub review.** `Alt+G` or `/sgg` opens the current branch’s pull request or the PR picker when there is no single match. Review also offers GitHub pull requests in its `d` source picker. Both routes use the same diff viewer. In a PR patch, `c` drafts a GitHub review and `C` leaves a private agent note. The [GitHub guide](../github.md) covers the PR tree, submission and replies in the development build.
 
 **Reading guide.** [Design decisions](decisions.md) are recorded. The [keyboard guide](interaction.md) covers focus and search. The [review rules](review.md) define comparison endpoints and submission. The [engineering plan](engineering.md) lists host constraints, prototype gates and acceptance checks. Screens use fictional data and describe the intended experience.
 
@@ -67,7 +69,7 @@ Reopen with `Alt+E` to resume at the same file. A new session on the same projec
 
 ## 1.5 · Select, ask and manage files
 
-**Select once, then choose an action.** In the tree, `Space` toggles a file or directory and steps down. Ticks and a count stay visible when folders collapse. In filename search use `Ctrl+T` so spaces still work in queries. `Esc` dismisses search before clearing marks. Changing browsing root clears marks. A staged copy or cut remembers its original root.
+**Select once, then choose an action.** In the tree, `Space` toggles a file or directory and steps down. Ticks and a count stay visible when folders collapse. In filename search use `Ctrl+T` so spaces still work in queries. `Esc` dismisses search before clearing marks. Changing the browsing root preserves marks. Use `M` to inspect them. Marks outside the root block deleting the group. A staged copy or cut remembers its original root.
 
 **Ask.** With marks, `Tab` jumps straight from the tree or file picker to the prompt. Show paths above the input. `Esc` returns to the tree, `Ctrl+U` removes attachments, and `Enter` sends the question and quoted paths to the active session. Keep the question and selection on delivery failure. Resolve paths relative to the agent's directory, using absolute paths outside it. A selected directory is one path. Never enumerate it or read contents to prepare a prompt. Ordinary Tab cycling stays unchanged without marks.
 
@@ -122,10 +124,10 @@ Here all twenty paths still belong to the feature. Four old marks expired. The f
 
 ## Shared behaviour
 
-- **Refresh.** Open either view or press lowercase `r` to refresh local state and fetch relevant Git remotes asynchronously. Paint cached information with its age first. Preserve focus, location and unsent work. A failure leaves browsing available. No five-minute wait.
-- **Focus and safety.** `?` opens scrollable help for the current task, with essential actions first. `F1` and a clickable help label work in Stargate text fields where `?` is punctuation. `Ctrl+C` cancels the current interaction or stays in Normal. `Esc` backs out one layer then exits. `:q` in Stargate exits to OpenCode. Vim owns its own keys while editing.
+- **Refresh.** Open either local view to refresh in the background. Reuse a successful Git fetch for 30 seconds. Press lowercase `r` to fetch immediately. Paint cached information with its age first. Preserve focus, location and unsent work. A failure leaves browsing available.
+- **Focus and safety.** `?` opens scrollable help for the current task, with essential actions first. `Ctrl+G` and a clickable help label work in Stargate text fields where `?` is punctuation. `Ctrl+C` cancels the current interaction or stays in Normal. `Esc` backs out one layer then exits. `:q` in Stargate exits to OpenCode. Vim owns its own keys while editing.
 - **Persistence.** Restore Explorer and Review separately across restarts. Automatically restore review notes, viewed state and checkpoints for the same repository, worktree and branch, even in a new session. Never resume a send automatically. The summary shows the destination before submission.
-- **Boundaries.** Build an independent plugin around supported OpenCode interfaces. Leave native `/diff` and other plugins intact. Stargate fetches Git information and may launch Vim, but never stages, commits, pushes, merges or publishes feedback to GitHub. The agent continues under its own permissions.
+- **Boundaries.** Build an independent plugin around supported OpenCode interfaces. Leave native `/diff` and other plugins intact. Stargate fetches Git information and may launch Vim, but never stages, commits, pushes or merges. A public review, conversation action or PR update requires explicit submission from its own GitHub preview. The agent continues under its own permissions.
 
 ## Visual language
 
@@ -133,7 +135,7 @@ Here all twenty paths still belong to the feature. Four old marks expired. The f
 | --- | --- |
 | Code | Theme-aware syntax with distinct keywords, names, types, literals and comments. Verify light and dark themes on real files |
 | Focus and selection | Cyan active title in brackets, row pointer and mode label. Purple visual selection with a high-contrast gutter |
-| Tree | File-type icons with text fallback. One status column. Amber `M`, green `A`, red `D`, blue `R`, purple `?`, orange `!` and `*` for folders with changes |
+| Tree | Folder triangles, plain filenames and one status column. Amber `M`, green `A`, red `D`, blue `R`, purple `?`, orange `!` and `*` for folders with changes |
 | Patch | Green and red tinted rows, stronger inline word highlights, explicit signs and paired line numbers. Syntax and selection stay readable |
 | Progress | Purple numbered notes, `[x]` viewed and `[ ]` pending. Briefly emphasise known agent edits without adding rows, timestamps or automatic jumps |
 
@@ -145,7 +147,7 @@ The mockups use plain ASCII. Monochrome users still need all essential informati
 
 **Review is ready** when a clean multi-commit branch, dirty edits, partial submissions, agent replies across several commits and a new session all produce the correct review state. Confirm that a failed or ambiguous send never loses a note or silently sends twice.
 
-**Later, if useful:** pinned tabs, creating files, Git history, GitHub PR creation, public review replies and approvals, Slack announcements and browser-based diagrams. These ideas carry no implementation or publishing commitment. A custom Vim engine and a direct Neovim UI client are outside both milestones.
+The [user stories](user-stories.md#how-we-judge-progress) define acceptance checks. A custom Vim engine and a direct Neovim UI client remain outside the plan.
 
 ## Optional final milestone · Rust performance evaluation
 

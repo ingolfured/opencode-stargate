@@ -1,3 +1,4 @@
+import { budget, RateLimit } from "./limits.js"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { clean, label } from "../common/files.js"
@@ -16,9 +17,13 @@ type Summary = User & {
   number: number
   title: string
   head: { sha: string; ref: string; repo?: { full_name: string } }
+  base?: { sha: string }
 }
-type Details = Summary & {
+export type Details = Summary & {
   body?: string
+  commits?: number
+  comments?: number
+  review_comments?: number
   draft?: boolean
   state: string
   merged: boolean
@@ -35,7 +40,9 @@ type File = {
   patch?: string
   status: string
 }
-type Comment = User & {
+export type Comment = User & {
+  created_at?: string
+  submitted_at?: string
   id: number
   node_id: string
   body?: string
@@ -45,8 +52,14 @@ type Comment = User & {
   side?: string
   in_reply_to_id?: number
 }
-type Thread = { isResolved: boolean; comments: { nodes: { id: string }[] } }
-type Graph = {
+type Thread = {
+  id: string
+  isResolved: boolean
+  viewerCanResolve: boolean
+  viewerCanUnresolve: boolean
+  comments: { nodes: { id: string }[] }
+}
+export type Graph = {
   data?: {
     repository?: { pullRequest?: { reviewThreads: { nodes: Thread[]; pageInfo: { hasNextPage: boolean } } } }
   }
@@ -97,7 +110,7 @@ export function pullChoices(query: string, items: string[], slug?: string) {
   return exact || q.startsWith("#") ? [direct, ...other] : [...other, direct]
 }
 
-async function credential(signal: AbortSignal) {
+export async function credential(signal: AbortSignal) {
   const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN
   if (token) return token
   const login = await promisify(execFile)("gh", ["auth", "token", "--hostname", "github.com"], {
@@ -109,23 +122,60 @@ async function credential(signal: AbortSignal) {
   return login?.stdout.trim()
 }
 const threadQuery =
-  "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved comments(first:1){nodes{id}}}}}}}"
+  "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved viewerCanResolve viewerCanUnresolve comments(first:1){nodes{id}}}}}}}"
 const unavailable = "GitHub unavailable · r to retry"
-async function api(slug: string, signal: AbortSignal) {
+// Only browsing opts into conditional GETs. Verification and writes never use
+// a cached response. Keep only small responses, partitioned by credential.
+const validators = new Map<string, { tag: string; text: string; more: boolean }>()
+// Display only. Writes and their previews still verify /user live. The key
+// comes from budget(), so changing credentials cannot reuse another login.
+const names = new Map<string, { login: string; time: number }>()
+export type AuthStatus = (signedIn: boolean) => void
+export async function api(
+  slug: string,
+  signal: AbortSignal,
+  auth?: string,
+  browsing = false,
+  status?: AuthStatus,
+) {
   signal.throwIfAborted()
-  const token = await credential(signal)
+  const token = auth ?? (await credential(signal))
+  signal.throwIfAborted()
+  status?.(!!token)
+  const { id, until, observe } = budget(token)
   const deadline = AbortSignal.timeout(25000)
   let remaining = 12 * 1024 * 1024
   async function read<T>(path: string, number?: number): Promise<{ value: T; more: boolean }> {
+    signal.throwIfAborted()
+    // The account overview remains available when the primary quota is zero.
+    const limits = path === "/rate_limit"
+    const pool = number
+      ? "graphql"
+      : limits
+        ? "limits"
+        : path.startsWith("/search/issues?")
+          ? "search"
+          : "core"
+    const retry = until(pool)
+    if (retry) throw new RateLimit(retry, !token)
     const stop = AbortSignal.any([signal, deadline, AbortSignal.timeout(12000)])
     const [owner, name] = slug.split("/")
-    const url = "https://api.github.com/" + (number ? "graphql" : "repos/" + slug + path)
+    const url =
+      "https://api.github.com/" +
+      (number
+        ? "graphql"
+        : limits || path === "/user" || path.startsWith("/search/issues?")
+          ? path.slice(1)
+          : "repos/" + slug + path)
     const headers: Record<string, string> = {
       "User-Agent": "opencode-stargate",
       Accept: "application/vnd.github+json",
     }
     if (token) headers.Authorization = "Bearer " + token
     if (number) headers["Content-Type"] = "application/json"
+    const key = browsing && token && !number && !path.includes("/files?") ? id + url : undefined
+    const cached = key ? validators.get(key) : undefined
+    if (cached) headers["If-None-Match"] = cached.tag
     const response = await fetch(url, {
       signal: stop,
       redirect: "error",
@@ -137,11 +187,29 @@ async function api(slug: string, signal: AbortSignal) {
       signal.throwIfAborted()
       throw Error(unavailable)
     })
+    if (!limits || !response.ok) await observe(pool, response)
+    if (response.status === 304 && cached) {
+      remaining -= Buffer.byteLength(cached.text)
+      if (remaining < 0) throw Error("GitHub response too large")
+      return { value: JSON.parse(cached.text) as T, more: cached.more }
+    }
+    if (key) validators.delete(key)
     if (!response.ok || !response.body) {
       await response.body?.cancel()
-      if (response.status === 429 || response.headers.get("x-ratelimit-remaining") === "0")
-        throw Error("GitHub rate limit · retry later")
-      if ([401, 403, 404].includes(response.status))
+      if (response.status === 422 && path.startsWith("/search/issues?"))
+        throw Error("Check PR filters or repository access")
+      if (response.status === 401 && !signal.aborted) {
+        names.delete(id)
+        if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN)
+          throw Error(
+            "GitHub rejected " +
+              (process.env.GH_TOKEN ? "GH_TOKEN" : "GITHUB_TOKEN") +
+              " · update or unset it and restart OpenCode",
+          )
+        status?.(false)
+        throw Error("GitHub sign-in expired")
+      }
+      if ([403, 404].includes(response.status))
         throw Error("GitHub access denied or PR missing · check gh login or GH_TOKEN")
       throw Error(unavailable)
     }
@@ -159,10 +227,28 @@ async function api(slug: string, signal: AbortSignal) {
       text += decoder.decode(value, { stream: true })
     }
     try {
-      return {
-        value: JSON.parse(text + decoder.decode()),
-        more: /rel="next"/.test(response.headers.get("link") ?? ""),
+      text += decoder.decode()
+      const value = JSON.parse(text) as T
+      if (path === "/user" && token) {
+        const login = (value as { login?: unknown } | null)?.login
+        names.delete(id)
+        if (typeof login === "string" && /^[\w-]{1,64}(?:\[bot\])?$/.test(login)) {
+          if (names.size >= 8) names.delete(names.keys().next().value!)
+          names.set(id, { login, time: Date.now() })
+        }
       }
+      const more = /rel="next"/.test(response.headers.get("link") ?? "")
+      const tag = response.headers.get("etag")
+      if (
+        key &&
+        tag &&
+        text.length <= 131072 &&
+        !/no-store/i.test(response.headers.get("cache-control") ?? "")
+      ) {
+        if (validators.size >= 32) validators.delete(validators.keys().next().value!)
+        validators.set(key, { tag, text, more })
+      }
+      return { value, more }
     } catch {
       throw Error("Invalid GitHub response")
     }
@@ -178,21 +264,28 @@ async function api(slug: string, signal: AbortSignal) {
     }
     throw Error("Too many GitHub results")
   }
-  return { read, list, authenticated: !!token }
-}
-export async function openPulls(repo: Repo, signal: AbortSignal) {
-  const slug = await remote(repo, signal)
-  const page = await (await api(slug, signal)).read<Summary[]>("/pulls?state=open&per_page=100")
-  return {
-    slug,
-    items: page.value.map((p) => "#" + p.number + "  " + label(p.title) + "  @" + author(p)),
-    more: page.more,
+  function displayLogin() {
+    const cached = names.get(id)
+    if (cached && Date.now() - cached.time < 15 * 60_000) return cached.login
   }
+  return { read, list, authenticated: !!token, id, until, observe, displayLogin }
 }
+
 export function sameRevision(p: Pick<Pull, "number" | "base" | "head">, d: Details) {
   return p.number === d.number && p.head === d.head.sha && p.base === d.base.sha
 }
 const bodyText = (body?: string) => clean((body ?? "").replace(/\r\n/g, "\n"))
+export function matchesComment(c: Comment | undefined, q: Discussion) {
+  return !(
+    !c ||
+    c.state === "PENDING" ||
+    bodyText(c.body) !== q.body ||
+    author(c) !== q.author ||
+    c.path !== q.path ||
+    (c.line ?? undefined) !== q.line ||
+    (c.path && (c.side === "LEFT" ? "old" : "new") !== q.side)
+  )
+}
 // Re-read only the types of discussion explicitly included in this submission.
 // A review comment can change without a new commit.
 export async function verifyPull(p: Pull, signal: AbortSignal, quotes: Discussion[] = []) {
@@ -218,15 +311,7 @@ export async function verifyPull(p: Pull, signal: AbortSignal, quotes: Discussio
       .filter((q) => {
         if (q.id === "description") return bodyText(value.body) !== q.body || author(value) !== q.author
         const c = fresh.get(source(q))?.find((item) => item.node_id === q.id)
-        return (
-          !c ||
-          c.state === "PENDING" ||
-          bodyText(c.body) !== q.body ||
-          author(c) !== q.author ||
-          c.path !== q.path ||
-          (c.line ?? undefined) !== q.line ||
-          (c.path && (c.side === "LEFT" ? "old" : "new") !== q.side)
-        )
+        return !matchesComment(c, q)
       })
       .map((q) => q.id),
   )
@@ -271,17 +356,78 @@ export function pullFiles(list: File[]): Change[] {
     }
   })
 }
+// Only a successful lookup without a unique match should lead to the picker.
+// Authentication, transport and malformed response errors keep their own UI.
+export class PullChoiceRequired extends Error {}
+
+// Display-only snapshots live in this process. Scope them to the credential,
+// worktree and revision, and keep switching between a few PRs inexpensive.
+type Snapshot = { time: number; view: Comparison & { pull: Pull } }
+const recent = new Map<string, Snapshot>()
+// Checks and discussion can finish after a write has invalidated the view.
+let viewGeneration = 0
+const lifetime = 3600000
+export function invalidateViews() {
+  viewGeneration++
+  recent.clear()
+}
+
 export async function github(
   repo: Repo,
   chosen: number | undefined,
   signal: AbortSignal,
   onUpdate?: (original: Pull, updated: Pull) => void,
+  reopen = false,
+  status?: AuthStatus,
 ): Promise<Comparison> {
   const slug = await remote(repo, signal)
-  const { read, list, authenticated } = await api(slug, signal)
+  const client = await api(slug, signal, undefined, true, status)
+  const key = JSON.stringify([
+    client.id,
+    slug,
+    repo.root,
+    repo.branch,
+    repo.upstream?.name,
+    repo.head,
+    chosen,
+  ])
+  for (const [id, entry] of recent) if (Date.now() - entry.time >= lifetime) recent.delete(id)
+  const saved = recent.get(key)
+  function cached(snapshot: Snapshot, retryAt?: number) {
+    const { view, time } = snapshot
+    return { ...view, ...repo, pull: { ...view.pull, cachedAt: time, retryAt } }
+  }
+  if (
+    saved &&
+    (client.until() || (reopen && Date.now() - saved.time < (client.authenticated ? 30000 : 120000)))
+  )
+    return cached(saved, client.until())
+  try {
+    return await loadPull(repo, chosen, signal, slug, client, key, saved, onUpdate)
+  } catch (e) {
+    signal.throwIfAborted()
+    if (saved && recent.get(key) === saved && e instanceof RateLimit) return cached(saved, e.until)
+    if (recent.get(key) === saved) recent.delete(key)
+    throw e
+  }
+}
+
+async function loadPull(
+  repo: Repo,
+  chosen: number | undefined,
+  signal: AbortSignal,
+  slug: string,
+  client: Awaited<ReturnType<typeof api>>,
+  key: string,
+  saved?: Snapshot,
+  onUpdate?: (original: Pull, updated: Pull) => void,
+): Promise<Comparison> {
+  const generation = viewGeneration
+  const { read, list, authenticated } = client
+  let match: Summary | undefined
   let id = chosen
   if (!id) {
-    if (repo.branch.startsWith("detached ")) throw Error("Detached HEAD · d to pick a PR")
+    if (repo.branch.startsWith("detached ")) throw new PullChoiceRequired("Detached HEAD")
     const branch = repo.upstream?.name.startsWith(repo.remote + "/")
       ? repo.upstream.name.slice(repo.remote.length + 1)
       : repo.branch
@@ -292,27 +438,36 @@ export async function github(
       (p) => p.head.ref === branch && p.head.repo?.full_name.toLowerCase() === slug.toLowerCase(),
     )
     if (matches.length !== 1)
-      throw Error(
-        matches.length
-          ? "Multiple PRs · d to choose one"
-          : "No open PR for this branch · d to choose another",
+      throw new PullChoiceRequired(
+        matches.length ? "Multiple PRs for this branch" : "No open PR for this branch",
       )
-    id = matches[0].number
+    match = matches[0]
+    id = match.number
   }
   if (!Number.isSafeInteger(id) || id < 1) throw Error("Invalid PR number")
   const path = "/pulls/" + id
-  const { value: d } = await read<Details>(path)
-  if (!/^[0-9a-f]{40}$/.test(d.head.sha) || !/^[0-9a-f]{40}$/.test(d.base.sha) || d.number !== id)
+  // The branch lookup already pins the head and base. Only a direct
+  // lookup needs a separate details request before reading the file list.
+  const initial = match?.base?.sha ? undefined : (await read<Details>(path)).value
+  const before = initial ?? match!
+  const head = before.head.sha
+  const base = before.base?.sha
+  if (!/^[0-9a-f]{40}$/.test(head) || !base || !/^[0-9a-f]{40}$/.test(base) || before.number !== id)
     throw Error("Invalid GitHub revision")
-  // Keep the response budget for the files and the revision check first.
-  const files = await list<File>(path + "/files", 30)
+  const previous = saved?.view.pull
+  const same = previous && previous.number === id && previous.head === head && previous.base === base
+  if (!same && recent.get(key) === saved) recent.delete(key)
+  const files = same ? saved!.view.files : pullFiles(await list<File>(path + "/files", 30))
+  const d = same && initial ? initial : (await read<Details>(path)).value
+  if (!sameRevision({ number: id, head, base }, d)) throw Error("PR changed while loading · r to refresh")
   if (files.length !== d.changed_files) throw Error("Incomplete GitHub file list · r to refresh")
-  const verified = (await read<Details>(path)).value
-  if (!sameRevision({ number: id, head: d.head.sha, base: d.base.sha }, verified))
-    throw Error("PR changed while loading · r to refresh")
   signal.throwIfAborted()
   const pull: Pull = {
     slug,
+    description: bodyText(d.body),
+    commitCount: d.commits,
+    authenticated,
+    draft: d.draft,
     sameRepo: d.head.repo?.full_name.toLowerCase() === slug.toLowerCase(),
     number: id,
     head: d.head.sha,
@@ -340,7 +495,12 @@ export async function github(
   let current = pull
   const update = (fields: Partial<Pull>, missing: string[]) => {
     if (signal.aborted) return
-    current = { ...current, ...fields, incomplete: [...current.incomplete, ...missing] }
+    current = {
+      ...current,
+      ...fields,
+      retryAt: client.until(),
+      incomplete: [...current.incomplete, ...missing],
+    }
     onUpdate?.(pull, current)
   }
   const optional = async <T>(missing: string[], key: string, request: Promise<T>) =>
@@ -360,15 +520,24 @@ export async function github(
   async function conversation() {
     const missing: string[] = []
     const [inline, comments, reviews, graph] = await Promise.all([
-      optional(missing, "threads", list<Comment>(path + "/comments")),
-      optional(missing, "comments", list<Comment>("/issues/" + pull.number + "/comments")),
+      d.review_comments === 0 ? [] : optional(missing, "threads", list<Comment>(path + "/comments")),
+      d.comments === 0
+        ? []
+        : optional(missing, "comments", list<Comment>("/issues/" + pull.number + "/comments")),
       optional(missing, "reviews", list<Comment>(path + "/reviews")),
-      authenticated ? optional(missing, "resolution", read<Graph>("", pull.number)) : undefined,
+      authenticated && d.review_comments !== 0
+        ? optional(missing, "resolution", read<Graph>("", pull.number))
+        : undefined,
     ])
     if (signal.aborted) return
     // Discard a discussion collected across revisions.
     const latest = (await read<Details>(path)).value
-    if (!sameRevision(pull, latest)) throw Error("PR changed")
+    if (
+      !sameRevision(pull, latest) ||
+      latest.comments !== d.comments ||
+      latest.review_comments !== d.review_comments
+    )
+      throw Error("PR changed")
     const resolution = graph?.value.data?.repository?.pullRequest?.reviewThreads
     if (graph && (!resolution || resolution.pageInfo.hasNextPage)) missing.push("resolution")
     const resolved = new Map(resolution?.nodes.map((t) => [t.comments.nodes[0]?.id, t.isResolved]))
@@ -385,6 +554,8 @@ export async function github(
       if (!c.body?.trim() || (c.path && sensitive(c.path))) return
       discussion.push({
         id: c.node_id,
+        thread: c.path ? (roots.get(c.in_reply_to_id ?? c.id)?.node_id ?? c.node_id) : undefined,
+        time: c.created_at ?? c.submitted_at,
         author: author(c),
         body: bodyText(c.body),
         path: c.path,
@@ -409,6 +580,7 @@ export async function github(
     update(
       {
         loadingDiscussion: false,
+        description: bodyText(latest.body),
         approvals: !reviews
           ? "Review unknown"
           : decisions.includes("CHANGES_REQUESTED")
@@ -423,24 +595,31 @@ export async function github(
       missing,
     )
   }
+  const view = {
+    ...repo,
+    pull,
+    scope: "github" as const,
+    from: d.base.sha,
+    base: label(d.base.ref),
+    files,
+    local: 0,
+    staged: 0,
+  }
   const extra = Promise.all([
     checks().catch(() => update({ ci: "unknown" }, ["checks"])),
     conversation().catch(() =>
       update({ loadingDiscussion: false, approvals: "Refresh discussion · r" }, ["discussion"]),
     ),
-  ])
+  ]).then(() => {
+    if (generation === viewGeneration && !signal.aborted && !current.incomplete.length) {
+      recent.delete(key)
+      if (recent.size >= 3) recent.delete(recent.keys().next().value!)
+      recent.set(key, { time: Date.now(), view: { ...view, pull: current } })
+    }
+  })
   if (!onUpdate) await extra
   signal.throwIfAborted()
-  return {
-    ...repo,
-    pull: onUpdate ? pull : current,
-    scope: "github",
-    from: d.base.sha,
-    base: label(d.base.ref),
-    files: pullFiles(files),
-    local: 0,
-    staged: 0,
-  }
+  return onUpdate ? view : { ...view, pull: current }
 }
 
 // Compare only immutable revisions. A three-dot comparison after a rebase
@@ -453,4 +632,63 @@ export async function revisionFiles(p: Pull, previous: string, signal: AbortSign
   )
   if (value.status !== "ahead" || value.merge_base_commit.sha !== previous) return []
   return pullFiles(value.files)
+}
+
+type Commit = {
+  sha: string
+  author?: { login: string }
+  commit: { message: string; author?: { name: string; date: string } }
+}
+const history = new Map<string, { time: number; rows: ReturnType<typeof commitRows> }>()
+export async function pullCommits(pull: Pull, signal: AbortSignal) {
+  const { read, list, id } = await api(pull.slug, signal)
+  const key = JSON.stringify([id, pull.slug, pull.number, pull.head, pull.base, pull.commitCount])
+  const prior = history.get(key)
+  if (prior && Date.now() - prior.time < lifetime) return prior.rows
+  const path = "/pulls/" + pull.number
+  const items = await list<Commit>(path + "/commits", 3)
+  // A complete list ending at this head already identifies the immutable
+  // history. Recheck the PR if GitHub returned a truncated or unexpected list.
+  if (
+    (items.length !== pull.commitCount || items.at(-1)?.sha !== pull.head) &&
+    !sameRevision(pull, (await read<Details>(path)).value)
+  )
+    throw Error("PR changed · r to refresh")
+  const rows = commitRows(items)
+  if (!signal.aborted && items.length === pull.commitCount && items.at(-1)?.sha === pull.head) {
+    if (history.size >= 3) history.delete(history.keys().next().value!)
+    history.set(key, { rows, time: Date.now() })
+  }
+  return rows
+}
+
+function commitRows(items: Commit[]) {
+  return items
+    .map((c) => {
+      if (!/^[a-f0-9]{40}$/.test(c.sha)) throw Error("Invalid commit")
+      return {
+        sha: c.sha,
+        message: bodyText(c.commit.message),
+        by: label(c.author?.login ?? c.commit.author?.name ?? "unknown"),
+        time: c.commit.author?.date,
+      }
+    })
+    .reverse()
+}
+
+// Only fetch immutable revisions selected from this PR. Keep the existing
+// file limits and sensitivity rules for historical patches too.
+export async function commitFiles(pull: Pull, sha: string, signal: AbortSignal) {
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw Error("Invalid commit")
+  const { read } = await api(pull.slug, signal)
+  const files: File[] = []
+  for (let page = 1; page <= 30; page++) {
+    const { value, more } = await read<{ sha: string; files: File[] }>(
+      "/commits/" + sha + "?per_page=100&page=" + page,
+    )
+    if (value.sha !== sha || !Array.isArray(value.files)) throw Error("Invalid commit files")
+    files.push(...value.files)
+    if (!more) return pullFiles(files)
+  }
+  throw Error("Too many commit files")
 }

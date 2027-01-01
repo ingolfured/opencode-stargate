@@ -1,9 +1,11 @@
 import { createMemo, createSignal, Show, Index, onCleanup } from "solid-js"
+import { conversations } from "./conversations.js"
+import { githubComposer } from "./publish.js"
 import { randomUUID } from "node:crypto"
 import type { KeyEvent, TextareaRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { copy, type Props } from "../common/host.js"
 import { clean, label, clamp } from "../common/files.js"
-import { keyName, pageStep, character } from "../common/controls.js"
+import { keyName, pageStep, character, editText } from "../common/controls.js"
 import {
   compare,
   detail,
@@ -61,6 +63,7 @@ type Input = Props & {
   cancel: () => void
   pick: (path: string) => void
   visit: (note: Note) => void
+  jumpToComment: (item: { path: string; line?: number; side?: "new" | "old" }) => void
   notice: (s: string) => void
   reload: () => void
 }
@@ -168,7 +171,7 @@ export function reviewNotes(p: Input) {
   const viewed = () => marks().viewed.size + "/" + (p.state()?.files.length ?? 0) + " viewed"
   const counter = () =>
     viewed() +
-    (sent().length ? " · " + resolved() + "/" + sent().length + " resolved" : "") +
+    (sent().length ? " · " + resolved() + "/" + sent().length + " resolved locally" : "") +
     (addressed() ? " · " + addressed() + " to verify" : "") +
     (marks().skipped.size ? " · " + marks().skipped.size + " skipped" : "") +
     (saved().length ? " · " + saved().length + " pending" : "") +
@@ -178,7 +181,10 @@ export function reviewNotes(p: Input) {
     (session
       ? label(ctx.data.session.get(session)?.title || "Current session") + " · " + session.slice(-8)
       : "New session · " + label(p.sessionDir))
-  const frozen = () => !!(open() || busy() || p.visual() !== undefined)
+  const controls = { book, save, task, busy, report, error, viewed, close, signal }
+  const publishing = githubComposer(p, controls)
+  const actions = conversations(p, { ...controls, warningText })
+  const frozen = () => !!(open() || actions.mode() || publishing.mode() || busy() || p.visual() !== undefined)
   function defer() {
     if (!frozen()) return false
     pendingRefresh = true
@@ -227,7 +233,7 @@ export function reviewNotes(p: Input) {
     try {
       await fn()
     } catch (e) {
-      if (open()) report(msg(e))
+      if (open() || actions.mode() || publishing.mode()) report(msg(e))
       else p.notice(msg(e))
     } finally {
       work("")
@@ -266,6 +272,7 @@ export function reviewNotes(p: Input) {
   function next(s: Comparison, file: string) {
     const nextFile = nextPending(s.files, file, marks().todo)
     if (nextFile) p.pick(nextFile)
+    else if (s.pull && (publishing.draft() || (!saved().length && !dirty()))) publishing.summary()
     else summary()
   }
   function mark() {
@@ -323,10 +330,19 @@ export function reviewNotes(p: Input) {
       start(n, skip)
     })
   }
-  function quote(q: Discussion, followup?: string) {
+  function quote(q: Discussion, followup?: string, quick = false, replace?: Note) {
     const s = p.state()
     if (!s?.pull) return
     if (book().attempt) return summary()
+    const picked = book().notes.find((n) => n.status === "pending" && n.quote?.id === q.id)
+    if (quick && picked && !picked.quick) return p.notice("Already included · R to edit your note")
+    if (quick && picked)
+      return void task("Updating…", async () => {
+        await save((b) => {
+          b.notes.find((n) => n.id === picked.id)!.status = "resolved"
+        })
+        p.notice("Removed from agent request")
+      })
     const file = s.files.find((row) => row.file === q.path)
     const f = file ?? { file: q.path ?? "PR discussion", status: "M", additions: 0, deletions: 0 }
     if (protectedFile(f)) return p.notice("Sensitive path · preview hidden")
@@ -335,6 +351,38 @@ export function reviewNotes(p: Input) {
       const lines = file && q.line ? sourceLines((await detail(s, file, false, signal)).text) : []
       const i = lines.findIndex((l) => l.line === q.line && l.side === q.side)
       const n = newNote(s, f, digest(q.body), i < 0 ? undefined : anchor(lines, i))
+      if (replace) {
+        await save((b) => {
+          const old = b.notes.find((item) => item.id === replace.id)
+          if (!old || old.sent || old.quote?.id !== q.id || old.updated !== replace.updated || b.attempt)
+            throw Error("Note changed")
+          Object.assign(old, {
+            ...n,
+            id: old.id,
+            body: old.body,
+            quick: old.quick,
+            quote: q,
+            status: "pending",
+            updated: Date.now(),
+          })
+        })
+        p.notice("Updated quote · R to review")
+        return
+      }
+      if (quick) {
+        await save((b) => {
+          const prior = b.notes.find(
+            (item) => item.quick && !item.sent && item.status === "resolved" && item.quote?.id === q.id,
+          )
+          saveNote(
+            b,
+            { ...n, id: prior?.id ?? n.id, quote: q, quick: true },
+            "Address this feedback if appropriate. Explain any concerns.",
+            false,
+          )
+        })
+        return p.notice("Selected for agent · R Review")
+      }
       start({ ...n, quote: q, followup })
     })
   }
@@ -526,6 +574,8 @@ export function reviewNotes(p: Input) {
     setOpen("help")
   }
   function key(e: KeyEvent) {
+    if (actions.mode()) return actions.key(e)
+    if (publishing.mode()) return publishing.key(e)
     const k = keyName(e)
     const escape = k === "escape" || k === "ctrl+c"
     if (busy()) {
@@ -533,7 +583,7 @@ export function reviewNotes(p: Input) {
         preparing.abort()
         work("Cancelling…")
       }
-      if (k === "?" || k === "f1")
+      if (k === "?" || k === "ctrl+g")
         report(
           preparing
             ? "Esc cancels preparation and keeps your comments"
@@ -542,14 +592,14 @@ export function reviewNotes(p: Input) {
       return
     }
     if (open() === "help") {
-      if (escape || k === "f1" || k === "?") setOpen(back)
+      if (escape || k === "ctrl+g" || k === "?") setOpen(back)
       return
     }
-    if (k === "f1") return help()
+    if (k === "ctrl+g") return help()
     if (open() === "note" || open() === "skip") {
       if (escape) return finish(true)
       if (k === "ctrl+x") return close()
-      if (k === "ctrl+return" || k === "ctrl+enter" || k === "f2") {
+      if (k === "ctrl+return" || k === "ctrl+enter" || k === "ctrl+s") {
         if (!e.repeated) finish(false)
       } else if (k === "return") input?.insertText("\n")
       else if (k === "ctrl+y")
@@ -557,7 +607,7 @@ export function reviewNotes(p: Input) {
           () => report("Copied"),
           () => report("Clipboard unavailable"),
         )
-      else input?.handleKeyPress(e)
+      else editText(input, e)
       return
     }
     if (k === "?") return help()
@@ -603,6 +653,8 @@ export function reviewNotes(p: Input) {
     if (k === "x" || k === "z") alter(n, k)
   }
   function paste(value: string) {
+    if (actions.mode()) return actions.paste(value)
+    if (publishing.mode()) return publishing.paste(value)
     if (!busy() && (open() === "note" || open() === "skip"))
       input?.insertText(clean(value.replace(/\r\n?/g, "\n")))
   }
@@ -619,18 +671,29 @@ export function reviewNotes(p: Input) {
           ...(item.quote ? ["@" + item.quote.author + "  " + item.quote.body] : []),
           "You    " + clean(item.body),
           ...(item.reply ? ["Agent  " + label(item.reply.text)] : []),
+          ...(item.quote && book().replies?.some((r) => r.id === item.quote!.id)
+            ? ["Reply draft · Alt+G → Discussion → a"]
+            : []),
         ].join("\n"),
       )
       .join("\n\n")
   }
+  const [folded, collapse] = createSignal(false)
   function Thread() {
     return (
       <Show when={thread()}>
         {(n) => (
           <box backgroundColor={theme().background.raised.base} paddingX={1} flexShrink={0}>
-            <text fg={tone(n())} truncate>
+            <text
+              fg={tone(n())}
+              truncate
+              onMouseDown={(e) => {
+                if (e.button === 0) collapse((v) => !v)
+              }}
+            >
               <b>
-                {ref(n()) +
+                {(folded() ? "▶ " : "▼ ") +
+                  ref(n()) +
                   "  " +
                   (n().status === "addressed" ? "Addressed · verify" : n().reply ? "Open" : "Sent · verify") +
                   (n().analysis ? " · Analysis only" : "")}
@@ -641,39 +704,41 @@ export function reviewNotes(p: Input) {
                   : ""}
               </span>
             </text>
-            <Show when={origin(n()) !== n()}>
-              <text fg={muted()} truncate>
-                {ref(origin(n())) + "  " + label(origin(n()).body)}
-              </text>
-            </Show>
-            <Show when={p.state()?.fixes && origin(n()).quote}>
-              {(q) => (
-                <text fg={accent()} truncate>
-                  {"@" + q().author + "  " + label(q().body)}
-                </text>
-              )}
-            </Show>
-            <text fg={theme().text.base} truncate>
-              {"You    " + label(n().body)}
-            </text>
-            <Show when={p.height() >= 17 && n().anchor}>
-              {(a) => (
+            <Show when={!folded()}>
+              <Show when={origin(n()) !== n()}>
                 <text fg={muted()} truncate>
-                  {(n().scope === "github" ? "PR     " : "Was    ") +
-                    a().side +
-                    " " +
-                    a().first +
-                    "  " +
-                    label(a().excerpt.join("  "))}
+                  {ref(origin(n())) + "  " + label(origin(n()).body)}
                 </text>
-              )}
-            </Show>
-            <Show when={n().reply}>
-              {(reply) => (
-                <text fg={tone(n())} truncate>
-                  {"Agent  " + label(reply().text)}
-                </text>
-              )}
+              </Show>
+              <Show when={p.state()?.fixes && origin(n()).quote}>
+                {(q) => (
+                  <text fg={accent()} truncate>
+                    {"@" + q().author + "  " + label(q().body)}
+                  </text>
+                )}
+              </Show>
+              <text fg={theme().text.base} truncate>
+                {"You    " + label(n().body)}
+              </text>
+              <Show when={p.height() >= 17 && n().anchor}>
+                {(a) => (
+                  <text fg={muted()} truncate>
+                    {(n().scope === "github" ? "PR     " : "Was    ") +
+                      a().side +
+                      " " +
+                      a().first +
+                      "  " +
+                      label(a().excerpt.join("  "))}
+                  </text>
+                )}
+              </Show>
+              <Show when={n().reply}>
+                {(reply) => (
+                  <text fg={tone(n())} truncate>
+                    {"Agent  " + label(reply().text)}
+                  </text>
+                )}
+              </Show>
             </Show>
           </box>
         )}
@@ -710,7 +775,7 @@ export function reviewNotes(p: Input) {
             </text>
             <text fg={fg()}>
               {
-                "Comment   Ctrl+Enter or F2 saves locally. Enter adds a line.\nEsc keeps an unfinished draft. Ctrl+Y copies. Ctrl+X discards edits.\nSummary   Enter visits a note. t shows the full thread. T shows the latest test report.\ne edits. c replies to sent notes. x excludes a pending note.\nYellow means the agent reported a fix. Only you resolve with z.\nP previews exactly what will be sent.\nCtrl+Enter or :submit sends pending comments to the named agent.\nDelivery unknown? Check the chat first, then :accepted or :unsent."
+                "Comment   Ctrl+Enter or Ctrl+S saves locally. Enter adds a line.\nEsc keeps an unfinished draft. Ctrl+Y copies. Ctrl+X discards edits.\nSummary   Enter visits a note. t shows the full thread. T shows the latest test report.\ne edits. c replies to sent notes. x excludes a pending note.\nYellow means the agent reported a fix. Only you resolve with z.\nP previews exactly what will be sent.\nCtrl+Enter or :submit sends pending comments to the named agent.\nDelivery unknown? Check the chat first, then :accepted or :unsent."
               }
             </text>
             <text fg={accent2()}>Esc Back</text>
@@ -772,9 +837,9 @@ export function reviewNotes(p: Input) {
               />
             </box>
             <text fg={accent2()} onMouseDown={() => finish(false)}>
-              <b>Ctrl+Enter / F2 Save locally</b>
+              <b>Ctrl+Enter / Ctrl+S Save locally</b>
               <span style={{ fg: muted() }}>
-                {open() === "skip" ? "   Esc Cancel" : "   Esc Keep draft   F1 Help"}
+                {open() === "skip" ? "   Esc Cancel" : "   Esc Keep draft   Ctrl+G Help"}
               </span>
             </text>
           </Show>
@@ -955,7 +1020,29 @@ export function reviewNotes(p: Input) {
     )
   }
   return {
-    open,
+    open: () => open() || actions.mode() || publishing.mode(),
+    book,
+    toggleThread: () => collapse((v) => !v),
+    updateQuote: (q: Discussion, n: Note) => quote(q, undefined, false, n),
+    replaceCommit: (q: Discussion, d: import("./feedback.js").ReplyDraft, sha: string) =>
+      void task("Updating draft…", async () => {
+        await save((b) => {
+          const old = b.replies?.find((item) => item.id === q.id)
+          if (
+            !old ||
+            old.body !== d.body ||
+            old.source !== d.source ||
+            b.delivery ||
+            old.commits?.join() !== d.commits?.join()
+          )
+            throw Error("Draft changed")
+          old.commits = [sha]
+          old.edited = true
+        })
+        actions.open(q)
+      }),
+    actions,
+    publishing,
     busy,
     restore,
     prepare,
@@ -963,8 +1050,19 @@ export function reviewNotes(p: Input) {
     thaw,
     comment,
     quote,
+    quick: (q: Discussion) => quote(q, undefined, true),
     thread,
     activeFixes: createMemo(() => activeFixes(book())),
+    inline: createMemo(() => {
+      const items = notes().get(p.change()?.file ?? "") ?? []
+      return items.flatMap((n): Note[] => {
+        if (!n.sent) return outdated(n) ? [] : [n]
+        if (p.state()?.scope !== "since") return [n]
+        // Only the submitted version can be shown on the old side of a checkpoint.
+        if (p.full() || !n.anchor || originalRow(n, book().run, p.lines()) < 0) return []
+        return [{ ...n, anchor: { ...n.anchor, side: "old" } }]
+      })
+    }),
     originalRow: createMemo(() => originalRow(thread(), book().run, p.lines())),
     cycle,
     Thread,

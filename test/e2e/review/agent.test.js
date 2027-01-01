@@ -44,7 +44,7 @@ async function localAgent(t, box, tools, answer, id = "local") {
         ],
       })
     } else if (step === tools.length + 1) {
-      chunk({ role: "assistant", content: answer })
+      chunk({ role: "assistant", content: typeof answer === "function" ? await answer() : answer })
       await finish.promise
     } else chunk({ role: "assistant", content: "Review retries" })
     chunk({}, step && step <= tools.length ? "tool_calls" : "stop")
@@ -138,7 +138,7 @@ test("OpenCode keeps Review closed during a tool step and an unfinished final an
 
 test("PR feedback opens a local diff only after the OpenCode agent commits twice and finishes", async (t) => {
   const box = await fixture(t, { startHome: true, receiver: true })
-  await setupPR(box)
+  const data = await setupPR(box)
   const root = box.root
   const baseline = await git(root, "rev-parse", "HEAD")
   const tools = [800, 600].map((ms) => ({
@@ -157,7 +157,15 @@ test("PR feedback opens a local diff only after the OpenCode agent commits twice
     name: "bash",
     args: { description: "Simulate a piped test runner", command: "printf 'FAILED (errors=8)\\n' | tail -1" },
   })
-  const agent = await localAgent(t, box, tools, "#1 addressed - Three attempts now take 1800 ms.")
+  const agent = await localAgent(
+    t,
+    box,
+    tools,
+    async () =>
+      "#1 addressed - Three attempts now take 1800 ms.\nREPLY #1 | " +
+      (await git(root, "rev-parse", "HEAD")) +
+      " | Bounded the total timeout to 1.8 seconds.",
+  )
   const ui = await terminal(t, box, 96, 24)
   await ui.until(/Stargate Loopback/)
   await ui.press("\x1bg", /timeout = 750/)
@@ -196,7 +204,24 @@ test("PR feedback opens a local diff only after the OpenCode agent commits twice
   await ui.press("T", /Review summary/)
   await ui.press("t", /Review thread #1/)
   assert.match(ui.screen(), /Keep the total within budget/)
-  assert.equal(await git(root, "rev-parse", "HEAD"), await git(root, "rev-parse", "feature/retry"))
+  const sha = await git(root, "rev-parse", "HEAD")
+  assert.equal(sha, await git(root, "rev-parse", "feature/retry"))
+  await ui.press("\x1b", /Review summary/)
+  await ui.press("\x1b", (s) => !s.includes("Review summary"))
+  data["pulls/42"].head.sha = sha
+  data["pulls/42/commits"] = [{ sha }]
+  await writeFile(join(box.home, "github.json"), JSON.stringify(data))
+  await ui.press("\x1bg", /Can we keep/)
+  await ui.press("tap", /Reply as @reviewer/)
+  assert.match(ui.screen(), /Test failures in tool output/)
+  assert.match(ui.screen(), /Bounded the total timeout/)
+  assert.match(ui.screen(), new RegExp(sha))
+  await assert.rejects(box.read("actions"), { code: "ENOENT" })
+  await ui.press(":publish\r", /GitHub updated/)
+  assert.deepEqual(JSON.parse(await box.read("actions")), {
+    path: "pulls/42/comments/1/replies",
+    body: { body: "Bounded the total timeout to 1.8 seconds.\n\nFixed in " + sha + "." },
+  })
 })
 
 test("review harness rejects a different session model before forwarding a prompt", async (t) => {

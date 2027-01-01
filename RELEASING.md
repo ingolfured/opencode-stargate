@@ -46,6 +46,6 @@ After approval, check `npm view opencode-stargate@next version` and follow the [
 
 ## Contents and rollback
 
-The staging script copies compiled JavaScript, the README, the licence and an allowlist of metadata. It excludes local configuration, scripts, dependencies, design drafts, tests and logs. It checks relative imports, rejects unrecognised runtime imports and enforces a 100 KiB compressed limit. The checksum helps detect a changed archive. Distribute it through a trusted channel.
+The staging script copies compiled JavaScript, the README, the licence and an allowlist of metadata. It excludes local configuration, scripts, dependencies, design drafts, tests and logs. It checks relative imports, rejects unrecognised runtime imports and enforces a 140 KiB compressed limit. The checksum helps detect a changed archive. Distribute it through a trusted channel.
 
 For a local rollback, point the CLI plugin entry back to an earlier working directory and start a new TUI. To disable Stargate remove only its plugin entry. Keep the prior directory and any active Vim buffer intact until the switch is complete.

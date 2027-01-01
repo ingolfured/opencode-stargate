@@ -11,7 +11,7 @@ export function target(s: Comparison, file: string, line: SourceLine): Target {
   // Never substitute this checkout for a different PR, deleted line or Git tree.
   const old = line.side === "old"
   if (!old && ["branch", "working", "since"].includes(s.scope)) return result
-  const sha = s.pull
+  let sha = s.pull
     ? old
       ? undefined
       : s.pull.head
@@ -21,17 +21,21 @@ export function target(s: Comparison, file: string, line: SourceLine): Target {
         ? s.head
         : undefined
   const git = (signal: AbortSignal) => gitReader(root, signal, { GIT_NO_LAZY_FETCH: "1" })
-  const name = sha ? "Git " + sha.slice(0, 8) : "Patch only"
+  const pull = s.pull
   let patchOnly = false
   const partial = new Map<string, string[]>()
   result.revision = {
     get name() {
-      return patchOnly ? "Patch only" : name
+      return patchOnly || !sha ? "Patch only" : "Git " + sha.slice(0, 8)
     },
     async search(word, signal) {
       patchOnly = false
       partial.clear()
       const hits: Place[] = []
+      if (old && pull && s.from && !sha && [pull.head, pull.base].every((h) => /^[a-f\d]{40,64}$/.test(h))) {
+        sha = (await git(signal)("merge-base", pull.base, pull.head).catch(() => "")).trim()
+        signal.throwIfAborted()
+      }
       if (sha && /^[a-f\d]{40,64}$/.test(sha)) {
         try {
           const data = await git(signal)(
@@ -66,8 +70,8 @@ export function target(s: Comparison, file: string, line: SourceLine): Target {
       let count = 0
       for (const f of s.files) {
         if (!f.patch || sensitive(f.file) || f.patch.length > 256 * 1024 || !f.patch.includes(word)) continue
-        const path = join(root, f.file)
-        if (!inside(root, path)) continue
+        const path = join(root, old ? (f.previous ?? f.file) : f.file)
+        if (!inside(root, path) || sensitive(path)) continue
         const rows = sourceLines(f.patch).filter((l) => l.sign !== (old ? "+" : "-"))
         const text = rows.map((l) => l.text)
         for (const [i, l] of rows.entries()) {
@@ -91,7 +95,7 @@ export function target(s: Comparison, file: string, line: SourceLine): Target {
     },
     async read(path, signal) {
       if (!inside(root, path) || sensitive(path)) throw Error("Unavailable")
-      if (patchOnly) return partial.get(path) ?? []
+      if (patchOnly || !sha) return partial.get(path) ?? []
       const text = await git(signal)(
         "show",
         "--no-textconv",

@@ -4,17 +4,19 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      workflow-actions:
+        patterns:
+          - "*"
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "weekly"
     groups:
-      opencode:
+      # Keep major upgrades separate so a compiler change cannot block a UI fix.
+      routine-packages:
         patterns:
-          - "@opencode/*"
-          - "@opentui/*"
-      compiler:
-        patterns:
-          - "@babel/*"
-          - "solid-js"
-          - "babel-preset-solid"
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

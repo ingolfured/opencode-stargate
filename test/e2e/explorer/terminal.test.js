@@ -12,7 +12,7 @@ const altE = "\x1be",
   enter = "\r",
   tab = "\t",
   ctrlP = "\x10"
-const tree = /TREE\s+Enter (?:Open|Edit)/,
+const tree = /TREE\s+Enter (?:Open|Edit|Read)/,
   reader = /READER\s+V Select/
 const chat = (s) => s.includes("Stargate sandbox") && !s.includes("STARGATE")
 const home = (s) => s.includes("Ask anything") && !s.includes("STARGATE")
@@ -25,6 +25,15 @@ test("Home opens Explorer with no conversation, restores on exit and respects a 
   await ui.press(ctrlP, /Start typing/)
   await ui.press("gts", /export function greet/)
   await ui.press(tab, reader)
+  await ui.press("jj", /3:1\/124/)
+  await ui.press(esc, tree)
+  await ui.press(tab, (s) => reader.test(s) && s.includes("3:1/124"))
+  await ui.press(tab, /PROMPT/)
+  await ui.press("Check this?", /Check this\?/)
+  await ui.press(esc, (s) => tree.test(s) && s.includes("Check this?"))
+  await ui.press("\x1b[Z", /PROMPT/)
+  await ui.press("\x1b[Z", reader)
+  await ui.press(esc, tree)
   await ui.press(esc, home)
   await ui.press("/sge", /Toggle Stargate Explorer/)
   await ui.press(enter, tree)
@@ -107,6 +116,7 @@ test("packaged plugin loads, owns keys, highlights code, and restores a resized 
   await ui.press("G", /124:1\/124/)
   ui.resize(86, 21)
   await ui.until((s) => s.split("\n").length === 21 && s.includes("value119") && s.includes("124:1/124"))
+  await ui.press(esc, tree)
   await ui.press(esc, chat)
   await ui.stop()
   const restarted = await terminal(t, box, 85, 22)
@@ -130,6 +140,7 @@ test("search cancellation, content search and scrolling never leak keys into cha
   await ui.press(ctrlC + "\x04" + "?", /READER\s+\/\s+SHORTCUTS/)
   await ui.press("\x1b[6~", /Toggle soft wrapping/)
   await ui.press(esc, reader)
+  await ui.press(esc, tree)
   await ui.press(esc, chat)
 })
 test("multiline paste stays literal, rejection retains the draft and retry targets this session", async (t) => {
@@ -267,7 +278,8 @@ test("Markdown renders in place, scrolls, toggles source and re-renders on Vim s
   await ui.press("m", /The end/)
   await ui.press("gg", rendered)
   await ui.press("\x1b[Z", tree)
-  await ui.press(enter, (s) => s.includes("VIM") && s.includes("# Agenda"))
+  await ui.press(enter, (s) => rendered(s) && s.includes("MARKDOWN"))
+  await ui.press("e", (s) => s.includes("VIM") && s.includes("# Agenda"))
   await ui.press("A updated", /# Agenda updated/)
   await ui.press(ctrlC, (s) => !s.includes("-- INSERT --"))
   await ui.press(
@@ -297,6 +309,7 @@ test("tree root and search scope change together while the agent stays in place"
   await ui.press("jj" + tab, /def helper/)
   await ui.press(tab, /PROMPT\s+Enter Send/)
   await ui.press("\x1b[Z", reader)
+  await ui.press(esc, tree)
   await ui.press(esc, chat)
 })
 
@@ -348,6 +361,7 @@ test("large reader keeps syntax context, wrapping and exact yanks across distant
   await ui.press("G", (s) => s.includes(updated))
   await ui.until(() => ui.colors(updated) >= 3)
   assert.equal(ui.colors(comment), 1)
+  await ui.press(esc, tree)
   await ui.press(esc, chat)
 })
 

@@ -1,10 +1,20 @@
-import type { KeyEvent } from "@opentui/core"
+import type { KeyEvent, TextareaRenderable } from "@opentui/core"
 import { clamp, type Point, word } from "./files.js"
 import type { Pane } from "./help.js"
 
 type Stroke = Pick<KeyEvent, "sequence" | "ctrl" | "shift" | "name">
+// Older builds taught function keys. Accept them without requiring an Fn layer.
+const legacy: Record<string, string> = {
+  f1: "ctrl+g",
+  f2: "ctrl+s",
+  f4: "ctrl+k",
+  f6: "ctrl+o",
+  f7: "ctrl+left",
+  f8: "ctrl+right",
+}
 export function keyName(e: Stroke) {
   if (e.ctrl) return "ctrl+" + (e.shift ? "shift+" : "") + e.name.toLowerCase()
+  if (Object.hasOwn(legacy, e.name)) return legacy[e.name]
   if (e.name === "tab" && e.shift) return "backtab"
   if (e.name === "escape") return "escape"
   if (e.shift && e.name === "/") return "?"
@@ -15,6 +25,20 @@ export function character(e: Stroke) {
   return e.sequence && e.sequence >= " " && e.sequence !== "\x7f" && Array.from(e.sequence).length === 1
     ? e.sequence
     : ""
+}
+
+// OpenCode suspends the textarea's built-in editing shortcuts while it owns
+// input. Our panel consumes these events first. Delegate unhandled keys to
+// the widget for this event only, preserving the host's capture settings.
+export function editText(input: TextareaRenderable | undefined, key: KeyEvent) {
+  if (!input || input.handleKeyPress(key) || !input.traits.suspend) return
+  const traits = input.traits
+  input.traits = { ...traits, suspend: false }
+  try {
+    input.handleKeyPress(key)
+  } finally {
+    input.traits = traits
+  }
 }
 
 export function nextPane(current: Pane, back = false) {

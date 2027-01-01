@@ -263,3 +263,52 @@ test("a later prompt cannot complete a review that lost its idle event", async (
   assert.equal(await turnEnd(client(pages), run, signal), "missing")
   assert.equal(await turnEnd(client(pages), { ...run, messageID: undefined }, signal), "missing")
 })
+
+test("agent proposals require an unambiguous addressed quote, a complete turn and new commit IDs", () => {
+  const quote = { id: "comment", author: "alex", body: "Can we cap retries?", thread: "comment" }
+  const sha = "a".repeat(40),
+    second = "b".repeat(40)
+  const commits = new Set([sha, second])
+  const status = "#1 addressed - private explanation"
+  const line = "REPLY #1 | " + sha + ", " + second + " | Capped retries."
+  function collect(text, note = {}, outcome = "succeeded", draft) {
+    const b = {
+      ...emptyBook("pr"),
+      run: { ...run },
+      notes: [{ id: "a", sent: run.id, status: "sent", quote, ...note }],
+      replies: draft ? [draft] : [],
+    }
+    recordOutcome(b, { text, outcome }, commits)
+    return b.replies
+  }
+  const text = status + "\n" + line
+  const [d] = collect(text)
+  assert.equal(d.id, quote.id)
+  assert.equal(d.body, "Capped retries.")
+  assert.deepEqual(d.commits, [sha, second])
+  for (const bad of [
+    status,
+    line,
+    text + "\n" + line,
+    text + "\n" + status,
+    text.replace("addressed", "open"),
+    text.replace(sha, "f".repeat(40)),
+    text.replace(sha, "123"),
+    status + "\n~~~\n" + line + "\n~~~",
+    text.replace("#1 |", "#2 |"),
+  ]) {
+    assert.deepEqual(collect(bad), [])
+  }
+  for (const n of [
+    { analysis: true },
+    { quote: undefined },
+    { quote: { ...quote, id: "description" } },
+    { sent: "previous" },
+  ])
+    assert.deepEqual(collect(text, n), [])
+  for (const failed of ["failed", "interrupted", "unknown"]) assert.deepEqual(collect(text, {}, failed), [])
+  assert.deepEqual(collect(text, {}, "interrupted", d), [])
+  const manual = { ...d, body: "My own words", edited: true }
+  assert.deepEqual(collect(text, {}, "succeeded", manual), [manual])
+  assert.deepEqual(collect("#1 open - still broken", {}, "succeeded", d), [])
+})

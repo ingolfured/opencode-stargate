@@ -10,6 +10,7 @@ export type Target = Omit<Place, "col"> & {
   text: string
   col?: number
   hidden?: boolean
+  typeDefinition?: boolean
   revision?: {
     search: (word: string, signal: AbortSignal) => Promise<Place[]>
     read: (path: string, signal: AbortSignal) => Promise<string[]>
@@ -33,6 +34,7 @@ export function names(text: string, col?: number) {
 }
 
 function rank(list: Place[], definition: boolean, semantic = false) {
+  const priority = new Map<string, number>()
   const hits = list
     .filter((p) => !sensitive(p.path))
     .map((p) => {
@@ -43,11 +45,23 @@ function rank(list: Place[], definition: boolean, semantic = false) {
             text.slice(0, p.col),
           ) || /^\s*([\w<>]+\s+)*[\w$]+\s*\([^)]*\)\s*(?::[^={]*)?\{/.test(text)
       const test = /(?:^|[./_])(?:__)?(?:tests?|specs?)(?:__)?[./_]/i.test(p.path)
-      const call = /^[\w$]+\s*\(/.test(text.slice(p.col))
+      const call =
+        /^[\p{L}_$][\p{L}\p{N}_$]*\s*\(/u.test(text.slice(p.col)) &&
+        !/\b(?:function|def|func|fn)\s+$/.test(text.slice(0, p.col))
       const kind = declare ? "Definition" : test ? "Test" : call ? "Call" : "Reference"
-      return { ...p, kind, score: declare ? 0 : test ? 1 : call ? 2 : 3 }
+      const score = declare ? 0 : test ? 1 : call ? 2 : 3
+      priority.set(p.path, Math.min(priority.get(p.path) ?? score, score))
+      return { ...p, kind, score }
     })
-    .sort((a, b) => a.score - b.score)
+    .sort((a, b) =>
+      definition
+        ? a.score - b.score
+        : priority.get(a.path)! - priority.get(b.path)! ||
+          a.path.localeCompare(b.path) ||
+          a.score - b.score ||
+          a.row - b.row ||
+          a.col - b.col,
+    )
   return definition && hits[0]?.score === 0 ? hits.filter((h) => h.score === 0) : hits
 }
 
@@ -62,11 +76,36 @@ export async function lookup(t: Target, w: Word, definition: boolean, signal: Ab
     t.root,
     t.path,
     { line: t.row, character: w.col },
-    definition,
+    t.typeDefinition && definition ? "type" : definition,
     signal,
   ).catch(() => [])
   signal.throwIfAborted()
-  if (semantic.length) return { source: "Language server", items: rank(semantic, definition, true) }
+  if (semantic.length) {
+    // Include snippets for calls without opening every file in a large result.
+    const entries: Place[] = semantic
+    if (!definition) {
+      const files = [...new Set(entries.map((p) => p.path))].slice(0, 24)
+      for (let i = 0; i < files.length; i += 4) {
+        signal.throwIfAborted()
+        await Promise.all(
+          files.slice(i, i + 4).map(async (path) => {
+            const file = await readSource(path, t.root, signal, 128 * 1024).catch(() => undefined)
+            if (!file) return
+            for (const p of entries) if (p.path === path) p.detail = file.lines[p.row]?.slice(0, 1024)
+          }),
+        )
+      }
+      signal.throwIfAborted()
+    }
+    return {
+      source:
+        !definition && entries.some((p) => !p.detail)
+          ? "Language server · partial snippets"
+          : "Language server",
+      items: rank(entries, definition, true),
+    }
+  }
+  if (t.typeDefinition && definition) return { source: "Type not available in this project", items: [] }
   const page = await new Promise<import("./search.js").Results>((resolve, reject) => {
     const abort = () => {
       stop()

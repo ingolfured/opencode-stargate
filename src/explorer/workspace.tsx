@@ -1,3 +1,9 @@
+import { agentPrompt } from "../common/prompt.js"
+import { actions as contextActions } from "../common/actions.js"
+import { filePosition, identifierAt, sourceColumn, wrapOffset } from "../common/navigation.js"
+import { treeActions } from "./context.js"
+import { lineHistory } from "../git/inspect.js"
+import { Markdown, renderable } from "../common/markdown.js"
 import { symbolPeek } from "../common/peek.js"
 import { syntaxRules, withFallback } from "../common/syntax.js"
 import {
@@ -12,7 +18,6 @@ import type {
   KeyEvent,
   PasteEvent,
   EmbeddedTerminalRenderable,
-  TextareaRenderable,
   CodeRenderable,
   ScrollBoxRenderable,
   SimpleHighlight,
@@ -75,16 +80,7 @@ import { hasThumbnail, previewImages, type Thumbnail } from "./thumbnail.js"
 import { history } from "./organize.js"
 import { places } from "./places.js"
 import { treeState, type Nav } from "./tree.js"
-import {
-  type Props,
-  locationFor,
-  isToggleKey,
-  copy,
-  paste,
-  submit,
-  homeSender,
-  openInDefaultApp,
-} from "../common/host.js"
+import { type Props, locationFor, isToggleKey, copy, paste, openInDefaultApp } from "../common/host.js"
 import {
   fuzzy,
   matches,
@@ -100,18 +96,9 @@ import { fitHints, hints, type Pane, type Picker } from "../common/help.js"
 
 type LargeSyntax = { file: Source; tokens: SimpleHighlight[]; offsets: number[] }
 const deletions = new Map<string, Receipt[]>()
-const drafts = new Map<string, string>()
-const pending = new Set<string>()
 const origin = { row: 0, col: 0 }
-// Markdown constructs a view for each block. Keep huge generated documents
-// on the windowed source path instead of tying up keyboard input.
 function canRender(file?: Source) {
-  return (
-    file?.language === "markdown" &&
-    !file.partial &&
-    file.display.length <= 128 * 1024 &&
-    file.lines.length <= 2000
-  )
+  return file?.language === "markdown" && !file.partial && renderable(file.display, file.lines.length)
 }
 function languageName(file: Source) {
   return file.language === "typescriptreact" ? "TSX" : (file.language ?? "Plain text")
@@ -161,7 +148,153 @@ export function Workspace({
   const tree = treeState(base, saved, notice)
   const [rows, height] = createSignal(Math.max(1, ctx.renderer.height - 4))
   const peek = symbolPeek(ctx, () => rows() + 3)
-  overlays.push(peek.active)
+  const ui = contextActions(
+    ctx,
+    () => panel.width,
+    () => ctx.renderer.height,
+    notice,
+  )
+  overlays.push(peek.active, ui.active)
+  const prompt = agentPrompt({
+    ctx,
+    panel,
+    scope: "explorer",
+    sessionDir,
+    notice,
+    prepare: (text) => question(text, base, [...attachments()]),
+  })
+  const { draft, sending, saveDraft, attached, attach } = prompt
+  const attachments = () => (mode() === "prompt" && attached() ? new Set(attached()) : marks())
+  const [inFolder, restrict] = createSignal<string>()
+  function filesMenu(row = tree.current(), point?: MouseEvent) {
+    if (!row || blocked() || busy() || mode() === "prompt") return
+    seq("")
+    lastPath = ""
+    const root = tree.root()
+    treeActions(
+      ui,
+      row,
+      root,
+      marks(),
+      origins,
+      hasThumbnail(row.path),
+      !!staged(),
+      (key, paths) => {
+        if (stopped || blocked() || busy() || root !== tree.root() || !tree.rows().includes(row))
+          return notice("Selection changed")
+        if (key === "ask") {
+          attach(paths)
+          return setMode("prompt")
+        }
+        if (key === "cancel") return stage(undefined)
+        if (key === "external") return launchFile(row.path, root)
+        if (key === "find") {
+          ask("grep")
+          restrict(row.path)
+          return
+        }
+        if (["C", "B", "return"].includes(key)) {
+          tree.select(row.path)
+          setMode("tree")
+          return browse(key, 1)
+        }
+        fileCommand(key, paths, row.folder ? row.path : dirname(row.path))
+      },
+      point,
+    )
+  }
+  function hitMenu(hit: Hit, e?: MouseEvent) {
+    const title = relative(tree.root(), hit.path)
+    ui.menu(
+      title,
+      [
+        {
+          name: "Reveal in tree",
+          run: () => {
+            dismiss()
+            setMode("tree")
+            void tree.reveal(hit.path).then((ok) => {
+              if (ok) previewSelected({ dest: hit, immediate: true })
+            })
+          },
+        },
+        { name: "Copy relative path", run: () => copy(title) },
+        {
+          name: "Ask OpenCode…",
+          run: () => {
+            dismiss()
+            attach([hit.path])
+            setMode("prompt")
+          },
+        },
+      ],
+      e,
+    )
+  }
+  function codeMenu(e?: MouseEvent) {
+    const s = src()
+    if (!s) return
+    const pos = point(),
+      root = tree.root()
+    const target = { root, path: s.path, ...pos, text: s.lines[pos.row], hidden: tree.hidden() }
+    const where = relative(base, s.path) + ":" + (pos.row + 1)
+    const excerpt = selection(s, pos, mark())
+    ui.menu(
+      where,
+      [
+        { name: "Follow definition", hint: "gd", run: () => peek.open(target, true, true) },
+        { name: "Find references", hint: "gr", run: () => peek.open(target, false) },
+        { name: "Type and documentation", hint: "K", run: () => peek.inspect(target, ui) },
+        {
+          name: "File outline",
+          hint: ":outline",
+          run: () =>
+            peek.outline(target, ui, (row) => {
+              setRaw(true)
+              setMode("reader")
+              position({ row, col: 0 }, true)
+            }),
+        },
+        {
+          name: "Line history",
+          run: () =>
+            ui.load("Line history", async (signal) => {
+              const info = await lineHistory(root, s.path, pos.row, signal)
+              return {
+                title: where,
+                body: info.body,
+                items: info.link
+                  ? [
+                      { name: "Read linked PR", run: () => switchView("github", info.link) },
+                      { name: "Copy PR link", run: () => copy(info.link!) },
+                    ]
+                  : [],
+              }
+            }),
+        },
+        { name: "Copy path and line", run: () => copy(where) },
+        {
+          name: "Ask about selection…",
+          run: () => {
+            saveDraft(draft() + (draft() ? "\n" : "") + where + "\n" + excerpt + "\n")
+            attach([])
+            setMode("prompt")
+          },
+        },
+      ],
+      e,
+    )
+  }
+  function contextMenu() {
+    if (help() || edit() || dialog() || tools.active() || mode() === "prompt") return
+    if (overlay()) {
+      const h = result().items[choice()]
+      if (h) hitMenu(h)
+      return
+    }
+    if (mode() === "tree") filesMenu()
+    else codeMenu()
+  }
   const [treeRows, treeHeight] = createSignal(20)
   const visibleRows = createMemo(() => tree.rows().slice(tree.offset(), tree.offset() + treeRows()))
   const [hintsByPath, setHints] = createSignal(new Map<string, "empty" | "filtered">())
@@ -253,13 +386,10 @@ export function Workspace({
   const [name, rename] = createSignal("")
   let undoRequested = false
   const [busy, doing] = createSignal("")
-  const [draft, changeDraft] = createSignal(drafts.get(id) ?? "")
-  const [sending, sendingNow] = createSignal(pending.has(id))
   const [sequence, seq] = createSignal("")
   const [find, remember] = createSignal("")
   const [plain, unstyled] = createSignal(false)
   let editor: EmbeddedTerminalRenderable | undefined
-  let input: TextareaRenderable | undefined
   let code: CodeRenderable | undefined
   let reader: BoxRenderable
   let changedTimer: ReturnType<typeof setTimeout>
@@ -492,7 +622,7 @@ export function Workspace({
           fail("")
           position(dest, !keep && dest.row > 0)
         })
-        if (activate === "edit" && mode() === "reader") void editFile()
+        if (activate === "edit" && mode() === "reader" && !canRender(data)) void editFile()
         if (end)
           void paintPrefix(data, end, openingFrame, c.signal).catch(() => {
             /* Full highlighting remains scheduled. */
@@ -557,7 +687,7 @@ export function Workspace({
     }
     setMode("reader")
     if (item.path !== src()?.path) preview(item.path, { activate: "edit" })
-    else void editFile()
+    else if (!rendered()) void editFile()
   }
   async function openExternally() {
     const file = overlay()
@@ -614,6 +744,7 @@ export function Workspace({
     else notice("No more history")
   }
   async function changeRoot(dir: string, up = false, show = false, restore?: ReturnType<typeof here>) {
+    peek.close()
     const previous = tree.root()
     if (!restore && dir !== previous) visits.visit(here())
     steps++
@@ -722,6 +853,7 @@ export function Workspace({
     if (!edit() && !sending()) panel.close()
   }
   function setMode(pane: Pane) {
+    if (pane !== "prompt" && !draft()) attach(undefined)
     seq("")
     say("")
     select(undefined)
@@ -749,25 +881,30 @@ export function Workspace({
     const row = tree.current()
     return !row ? tree.root() : row.folder ? row.path : dirname(row.path)
   }
-  function fileCommand(key: string) {
+  function fileCommand(key: string, chosen?: string[], at?: string) {
     if (busy()) {
       if (key === "u" && busy() === "Trashing…") undoRequested = true
       else notice("File operation in progress")
       return
     }
     const root = tree.root(),
-      paths = targets(),
-      dir = destination()
+      paths = chosen ?? targets(),
+      dir = at ?? destination()
     say("")
     const group = { root, paths, roots: new Map(origins) }
     if (key === "pp") {
-      if (marks().size) return notice("Esc clears marks before pasting")
+      if (marks().size && !staged()) return notice("Esc clears marks before pasting")
       const batch = staged()
       if (!batch) return notice("Use yy to copy or dd to cut first")
-      void perform(batch.action === "copy" ? "Copying" : "Moving", async () => {
-        await transfer(batch, root, dir)
-        stage(undefined)
-      })
+      void perform(
+        batch.action === "copy" ? "Copying" : "Moving",
+        async () => {
+          await transfer(batch, root, dir)
+          stage(undefined)
+        },
+        undefined,
+        batch.paths,
+      )
       return
     }
     if (staged()) return notice("Paste with pp or cancel with Esc first")
@@ -791,7 +928,7 @@ export function Workspace({
       return notice("Move outside the selected folder first")
     if (key === "yy" || key === "dd") {
       stage({ action: key === "yy" ? "copy" : "move", ...group })
-      clearMarked()
+      removeMarks(paths)
       return
     }
     if (key === "delete") {
@@ -812,6 +949,7 @@ export function Workspace({
           }
         },
         paths.length + (paths.length === 1 ? " item" : " items") + " moved to Wastebasket · u Undo",
+        paths,
       )
       return
     }
@@ -822,13 +960,27 @@ export function Workspace({
     rename(action === "rename" ? basename(paths[0]) : "")
     modal({ root: action === "rename" ? (origins.get(paths[0]) ?? root) : root, paths, action, dir })
   }
-  async function perform(title: string, work: () => Promise<string | void>, success?: string) {
+  function removeMarks(paths: string[]) {
+    const next = marks()
+    for (const p of paths) {
+      next.delete(p)
+      origins.delete(p)
+    }
+    setMarks(next)
+  }
+  async function perform(
+    title: string,
+    work: () => Promise<string | void>,
+    success?: string,
+    removed?: string[],
+  ) {
     doing(title + "…")
     const initial = path()
     try {
       const result = await work()
       if (stopped) return
-      clearMarked()
+      if (removed) removeMarks(removed)
+      else clearMarked()
       if (path() && path() === initial && !edit() && !mark()) {
         const previous = path()
         const missing = await version(previous).then(
@@ -871,8 +1023,9 @@ export function Workspace({
       const value = name()
       if (!value.trim()) return
       modal(undefined)
-      if (d.action === "rename") void perform("Renaming", () => renameItem(d.root, d.paths[0], value))
-      else void perform("Creating", () => create(d.root, d.dir, value, d.action === "folder"))
+      if (d.action === "rename")
+        void perform("Renaming", () => renameItem(d.root, d.paths[0], value), undefined, d.paths)
+      else void perform("Creating", () => create(d.root, d.dir, value, d.action === "folder"), undefined, [])
     } else if (key === "ctrl+u") rename("")
     else if (key === "backspace") rename((s) => Array.from(s).slice(0, -1).join(""))
     else if (ch) rename((s) => (s + ch).slice(0, 255))
@@ -881,34 +1034,6 @@ export function Workspace({
     if (!back && mode() === "tree" && marks().size) return setMode("prompt")
     if (!back && mode() === "tree") pendingPreview?.()
     setMode(nextPane(mode(), back))
-  }
-  function saveDraft(value: string) {
-    changeDraft(value)
-    if (value) drafts.set(id, value)
-    else drafts.delete(id)
-  }
-  const sendFromHome = homeSender(ctx, sessionDir, () => !stopped && panel.focused)
-  async function send() {
-    if (!draft().trim() || pending.has(id)) return
-    pending.add(id)
-    sendingNow(true)
-    try {
-      const text = question(draft(), base, [...marks()])
-      if (!sessionID) {
-        const created = await sendFromHome(text)
-        saveDraft("")
-        if (!stopped && panel.focused) ctx.ui.router.navigate({ type: "session", sessionID: created })
-        return
-      }
-      await submit(ctx, sessionID, sessionDir, text)
-      saveDraft("")
-      if (!stopped && ctx.ui.panel.current()?.sessionID === id) panel.close()
-    } catch {
-      if (!stopped) notice("Delivery unconfirmed · draft kept. Check chat before retrying.")
-    } finally {
-      pending.delete(id)
-      sendingNow(false)
-    }
   }
   async function yank() {
     const s = src()
@@ -986,11 +1111,12 @@ export function Workspace({
   const pickerTitle = () =>
     ({
       file: "Find files",
-      grep: "Find text · files ≤4 MiB",
+      grep: inFolder() ? "Find in " + basename(inFolder()!) : "Find text · files ≤4 MiB",
       find: mode() === "tree" ? "Filter paths" : "Find in file",
       command: "Command",
     })[overlay() ?? "file"]
   function ask(kind: Picker, slash = false) {
+    restrict(undefined)
     setSlashFind(slash)
     seq("")
     update("")
@@ -1058,8 +1184,8 @@ export function Workspace({
     }
     onCleanup(
       search(
-        root,
-        q,
+        inFolder() ?? root,
+        kind === "file" && filePosition(root, q) ? relative(root, filePosition(root, q)!.path) : q,
         kind === "grep",
         tree.hidden(),
         (page) => {
@@ -1087,6 +1213,23 @@ export function Workspace({
         case "q":
           leave()
           break
+        case "actions":
+          contextMenu()
+          break
+        case "outline": {
+          const s = src()
+          if (s)
+            peek.outline(
+              { root: tree.root(), path: s.path, ...point(), text: s.lines[point().row] },
+              ui,
+              (row) => {
+                setRaw(true)
+                setMode("reader")
+                position({ row, col: 0 }, true)
+              },
+            )
+          break
+        }
         case "grep":
           ask("grep")
           break
@@ -1104,6 +1247,15 @@ export function Workspace({
             position({ row: Number(q) - 1, col: 0 }, true)
           } else notice("Use :q, :root, :wrap, :grep or a line number")
       }
+      return
+    }
+    const pos = kind === "file" ? filePosition(tree.root(), q) : undefined
+    if (pos) {
+      dismiss()
+      void tree.reveal(pos.path)
+      setMode("reader")
+      setRaw(true)
+      preview(pos.path, { dest: pos, immediate: true })
       return
     }
     const hit = result().items[choice()]
@@ -1281,6 +1433,7 @@ export function Workspace({
     else if (overlay()) dismiss()
     else if (mark()) select(undefined)
     else if (mode() === "prompt") setMode(marks().size ? "tree" : "reader")
+    else if (mode() === "reader") setMode("tree")
     else if (marks().size) {
       clearMarked()
       say("")
@@ -1298,12 +1451,13 @@ export function Workspace({
     if (overlay()) {
       update((q) => (q + label(text)).slice(0, 1024))
       choose(0)
-    } else if (mode() === "prompt" && !sending()) input?.insertText(text)
+    } else if (mode() === "prompt") prompt.insert(text)
   }
   function onPaste(e: PasteEvent) {
     if (!panel.focused) return
     e.preventDefault()
     e.stopPropagation()
+    if (ui.active()) return ui.paste(new TextDecoder().decode(e.bytes))
     if (edit()) {
       editor?.handlePaste(e)
       return
@@ -1314,7 +1468,8 @@ export function Workspace({
     if (!panel.focused || e.eventType === "release") return
     e.preventDefault()
     e.stopPropagation()
-    if (peek.active()) return void peek.key(keyName(e))
+    if (ui.active()) return ui.key(e)
+    if (peek.active()) return void peek.key(keyName(e), character(e))
     if (edit()) {
       editor?.handleKeyPress(e)
       return
@@ -1340,12 +1495,21 @@ export function Workspace({
     }
     const ch = character(e)
     const key = keyName(e)
-    if (key === "f1" || (key === "?" && (help() || (!overlay() && mode() !== "prompt")))) {
+    if (key === "ctrl+right" && !overlay() && !help() && mode() !== "prompt") return peek.forward()
+    if ((key === "menu" || (key === "ctrl+k" && mode() !== "prompt")) && !e.repeated) return contextMenu()
+    if (key === "K" && !overlay() && !help() && mode() === "reader" && src())
+      return void peek.inspect(
+        { root: tree.root(), path: src()!.path, ...point(), text: src()!.lines[point().row] },
+        ui,
+      )
+    if (key === "ctrl+g" || (key === "?" && (help() || (!overlay() && mode() !== "prompt")))) {
       showHelp()
       return
     }
     if (key === "escape" || key === "ctrl+c") {
       seq("")
+      if (key === "escape" && e.repeated) return
+      if (key === "escape" && mode() === "prompt" && !help() && !overlay()) return setMode("tree")
       if (key === "escape" || help() || overlay() || mark() || mode() === "prompt") back()
       return
     }
@@ -1449,22 +1613,27 @@ export function Workspace({
     }
     if (mode() === "prompt") {
       if (sending()) return
-      if (key === "ctrl+u" && marks().size) {
-        clearMarked()
+      if (key === "ctrl+p") {
+        const list = [...attachments()]
+        return ui.open({
+          title: "Private · " + (sessionID ?? "New session") + " · " + base,
+          body: question(draft(), base, list) || "Empty draft",
+          items: list.map((p) => ({
+            name: "Remove " + relative(base, p),
+            run: () => attach(list.filter((item) => item !== p)),
+          })),
+        })
+      }
+      if (key === "ctrl+u" && attachments().size) {
+        if (attached()) attach([])
+        else clearMarked()
         return
       }
-      if (key === "return" && !e.shift) {
-        if (!e.repeated) {
-          if (input?.plainText === "/sge") {
-            saveDraft("")
-            leave()
-          } else void send()
-        }
-        return
+      if (key === "return" && !e.shift && draft() === "/sge") {
+        saveDraft("")
+        return leave()
       }
-      if (e.shift && key === "return") input?.insertText("\n")
-      else input?.handleKeyPress(e)
-      return
+      return prompt.key(e, key)
     }
     if (key === "ctrl+p") {
       ask("file")
@@ -1611,9 +1780,26 @@ export function Workspace({
     if (!code || code.isDestroyed) return
     const idx = Math.max(0, event.y - code.y + code.scrollY)
     const row = wrap() ? (code.lineInfo.lineSources[idx] ?? idx) : idx
+    const file = src()
+    const cell = event.x - code.x + code.scrollX + (wrap() ? wrapOffset(code.lineInfo, idx) : 0)
+    const col = sourceColumn(file?.lines[row] ?? "", cell)
+    if (!drag && event.button === 2) {
+      if (!mark()) position({ row, col: Math.max(0, col) })
+      return codeMenu(event)
+    }
+    if (!drag && event.button !== 0) return
+    if (!drag && event.modifiers.ctrl) {
+      if (file && identifierAt(file.lines[row] ?? "", col))
+        peek.open(
+          { root: tree.root(), path: file.path, row, col, text: file.lines[row], hidden: tree.hidden() },
+          true,
+          true,
+        )
+      return
+    }
     if (!drag) setMode("reader")
     else if (!mark()) select({ ...point(), whole: false })
-    position({ row, col: Math.max(0, event.x - code.x + code.scrollX) })
+    position({ row, col: Math.max(0, col) })
   }
   function wheel(e: MouseEvent) {
     return e.scroll?.direction === "up" ? -3 : 3
@@ -1625,6 +1811,7 @@ export function Workspace({
     const item = tree.rows()[i]
     if (!item) return
     const double = lastPath === item.path && performance.now() - lastClick < 350
+    ctx.renderer.clearSelection()
     lastPath = item.path
     lastClick = performance.now()
     setMode("tree")
@@ -1659,27 +1846,28 @@ export function Workspace({
       return ["↑↓ Preview", "Enter Open", marks().size ? "Tab Ask" : "Tab Read", "Ctrl+T Select", "Esc Back"]
     if (overlay()) return ["↑↓ Move", "Enter Choose", "Ctrl+O Default app", "Esc Cancel"]
     if (mode() === "prompt")
-      return [sessionID ? "Enter Send & close" : "Enter Start new session", "Ctrl+V Paste", "Esc Back"]
+      return [sessionID ? "Enter Send & close" : "Enter Start new session", "Ctrl+V Paste", "Esc Tree"]
     if (mark()) return ["y Copy", "Esc Cancel"]
     const markdown = canRender(src()) ? [raw() ? "m Render" : "m Source"] : []
     if (mode() === "reader") {
-      if (rendered()) return ["j/k Scroll", "m Source", "Enter Edit", "Shift+Tab Tree", "Tab Ask"]
-      if (!src()) return ["Shift+Tab Tree", "Tab Ask", "Esc Close"]
-      return ["V Select", "yy Copy", "/ Find", "Enter Edit", ...markdown, "Tab Ask"]
+      if (rendered()) return ["j/k Scroll", "m Source", "Enter Edit", "Esc Tree", "Tab Ask"]
+      if (!src()) return ["Esc Tree", "Tab Ask"]
+      return ["V Select", "yy Copy", "Esc Tree", "Tab Ask", "/ Find", "Enter Edit", ...markdown]
     }
     if (marks().size)
       return ["Tab Ask", "Del Trash", "u Undo", "M Marks", "cw Rename", "Esc Clear", "yy Copy", "dd Cut"]
     if (staged()) return ["pp Paste here", "Esc Cancel"]
     const editing = src() && tree.current()?.path === path() && !working()
     return [
-      editing ? "Enter Edit" : "Enter Open",
-      "Tab Read",
+      editing ? (rendered() ? "Enter Read" : "Enter Edit") : "Enter Open",
+      ...(editing && rendered() ? [] : ["Tab Read"]),
       ...markdown,
       "Space Select",
       "Ctrl+P Files",
       "Esc Close",
     ]
   })
+  const blocked = () => !!(dialog() || help() || overlay() || edit() || overlays.some((active) => active()))
   const footer = createMemo(() => {
     const label = edit() ? "VIM" : kind().toUpperCase()
     const right = edit()
@@ -1687,9 +1875,10 @@ export function Workspace({
       : help()
         ? "Esc Back"
         : mode() === "prompt" || overlay()
-          ? "F1 Help"
+          ? "Ctrl+G Help"
           : "? Help"
-    return fitHints(actions(), panel.width - label.length - right.length - sequence().length - 9)
+    const menuSpace = !blocked() && mode() !== "prompt" && panel.width >= 78 ? 16 : 0
+    return fitHints(actions(), panel.width - label.length - right.length - sequence().length - 9 - menuSpace)
   })
   function Document(props: { file: Source; primary?: boolean }) {
     return (
@@ -1710,20 +1899,12 @@ export function Workspace({
         }}
         contentOptions={{ paddingX: 2, paddingY: 1 }}
       >
-        <markdown
-          content={props.file.display}
-          syntaxStyle={highlighted()}
-          fg={t().text.base}
-          conceal={true}
-          concealCode={false}
-          streaming={false}
-          tableOptions={{ borderColor: t().border.base, wrapMode: "word" }}
-        />
+        <Markdown ctx={ctx} text={props.file.display} syntax={highlighted()} />
       </scrollbox>
     )
   }
   const markedLabel = createMemo(() => {
-    const list = marks()
+    const list = attachments()
     const first: string[] = []
     for (const file of list) {
       first.push(file)
@@ -1747,8 +1928,9 @@ export function Workspace({
           <box
             height={1}
             backgroundColor={choice() === start() + i ? active() : bg()}
-            onMouseDown={() => {
-              if (!help()) {
+            onMouseDown={(e) => {
+              if (e.button === 2 && !help()) return hitMenu(hit(), e)
+              if (!help() && e.button === 0) {
                 choose(start() + i)
                 accept()
               }
@@ -1876,7 +2058,6 @@ export function Workspace({
     )
   }
 
-  const blocked = () => !!(dialog() || help() || overlay() || edit() || overlays.some((active) => active()))
   return (
     <box flexGrow={1} width="100%" minHeight={0} backgroundColor={t().background.base}>
       <box height={1} flexDirection="row" backgroundColor={bg()} paddingX={1} gap={2}>
@@ -1937,7 +2118,10 @@ export function Workspace({
                       flexDirection="row"
                       height={1}
                       backgroundColor={picked() ? active() : checked() ? t().background.base : bg()}
-                      onMouseDown={() => clickTree(tree.offset() + i)}
+                      onMouseDown={(e) => {
+                        if (e.button === 2) filesMenu(row(), e)
+                        else if (e.button === 0) clickTree(tree.offset() + i)
+                      }}
                     >
                       <text fg={checked() ? green() : picked() ? accent() : dim()}>
                         {(checked() ? "✓" : picked() ? "▎" : " ") +
@@ -2182,11 +2366,11 @@ export function Workspace({
           </box>
         </Show>
       </box>
-      <Show when={marks().size > 0 || staged() || busy()}>
+      <Show when={attachments().size > 0 || staged() || busy()}>
         <box height={1} paddingX={1} backgroundColor={bg()}>
           <text truncate fg={green()}>
             {busy() ||
-              (marks().size
+              (attachments().size && !staged()
                 ? markedLabel()
                 : staged()?.paths.length +
                   " ready to " +
@@ -2196,43 +2380,13 @@ export function Workspace({
           </text>
         </box>
       </Show>
-      <box
-        visible={!edit()}
-        height={mode() === "prompt" ? 3 : 1}
-        flexDirection="row"
-        paddingX={1}
-        backgroundColor={mode() === "prompt" ? active() : bg()}
-        onMouseDown={() => {
-          if (!blocked()) setMode("prompt")
-        }}
-      >
-        <text fg={mode() === "prompt" ? green() : accent()}>{sending() ? " Sending… " : " › "}</text>
-        <Show
-          when={mode() === "prompt"}
-          fallback={
-            <text truncate fg={dim()}>
-              {draft() ? label(draft()) : "Ask OpenCode…  ·  Tab to focus" + sessionHint()}
-            </text>
-          }
-        >
-          <textarea
-            ref={(el) => {
-              input = el
-            }}
-            initialValue={draft()}
-            flexGrow={1}
-            minWidth={0}
-            height={3}
-            focused={!help() && !sending()}
-            textColor={t().text.base}
-            focusedTextColor={t().text.base}
-            placeholder={sessionID ? "Message this session…" : "Start a new session…"}
-            onContentChange={() => {
-              if (input && !sending()) saveDraft(input.plainText)
-            }}
-          />
-        </Show>
-      </box>
+      <prompt.Bar
+        expanded={mode() === "prompt"}
+        blocked={blocked()}
+        hidden={!!edit()}
+        hint={sessionHint()}
+        onFocus={() => setMode("prompt")}
+      />
       <box height={1} flexDirection="row" paddingX={1} gap={2}>
         <text flexShrink={0} fg={t().syntax.keyword}>
           <b>{edit() ? "VIM" : kind().toUpperCase()}</b>
@@ -2252,6 +2406,11 @@ export function Workspace({
           </text>
         </box>
         <text fg={green()}>{sequence()}</text>
+        <Show when={!blocked() && mode() !== "prompt" && panel.width >= 78}>
+          <text flexShrink={0} fg={accent()} onMouseDown={contextMenu}>
+            Ctrl+K Actions
+          </text>
+        </Show>
         <text
           flexShrink={0}
           fg={accent()}
@@ -2259,7 +2418,13 @@ export function Workspace({
             if (!edit() && !dialog()) showHelp()
           }}
         >
-          {edit() ? ":help" : help() ? "Esc Back" : mode() === "prompt" || overlay() ? "F1 Help" : "? Help"}
+          {edit()
+            ? ":help"
+            : help()
+              ? "Esc Back"
+              : mode() === "prompt" || overlay()
+                ? "Ctrl+G Help"
+                : "? Help"}
         </text>
       </box>
       <tools.Overlay />
@@ -2363,6 +2528,7 @@ export function Workspace({
         </box>
       </Show>
       <peek.Overlay />
+      <ui.Overlay />
     </box>
   )
 }
