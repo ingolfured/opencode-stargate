@@ -2,6 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { writeFile, mkdir, unlink } from "node:fs/promises"
 import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { fixture, terminal } from "../../support/terminal.js"
 import { feature, git } from "../../support/review.js"
 
@@ -287,6 +288,8 @@ test("oversized notes scroll in place with no loss of text or source coordinates
   await ui.press("\x13", /You · Private note · old 1/)
   await ui.until(/Check item number 1\./)
   await ui.press("\x1b[6~", /Check item number 21\./)
+  await delay(120) // The follow-up highlight pass must preserve the scrolled position.
+  assert.match(ui.screen(), /Check item number 21\./)
   assert.match(ui.screen(), /config.ts\s+·\s+old 1\b/)
   await ui.press("\x1b[5~", /You · Private note · old 1/)
   await ui.press("\x1b[6~", /Check item number 21\./)

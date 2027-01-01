@@ -657,6 +657,7 @@ export function Review({
     moveLine(i)
   }
   let restoreColors: (() => void)[] = []
+  let scrolledNote = false
   function paint(reveal: boolean) {
     for (const undo of restoreColors) undo()
     restoreColors = []
@@ -707,11 +708,13 @@ export function Review({
         const bottom = box && !box.isDestroyed ? box.y + box.height - scroll.y : pos + 1
         // Reveal the annotation together with its source whenever both fit.
         const by = Math.min(pos, Math.max(0, bottom + (box ? 2 : 0) - scroll.height))
-        if (by) scroll.scrollBy(by)
+        // A late highlight pass must not undo Page Down in a long note.
+        if (by && !scrolledNote) scroll.scrollBy(by)
       }
     }
   }
   createEffect(() => {
+    scrolledNote = false
     const selected = line()
     const showCursor = showReader()
     const md = documentMode()
@@ -2197,6 +2200,7 @@ export function Review({
         const note = personal().covered.get(cursor())
         const box = note && note.line === line()?.line && visual() === undefined && noteBoxes.get(note)
         if (box && !box.isDestroyed && box.height >= scroll.height - 1) {
+          scrolledNote = true
           const top = box.y - scroll.y - 1
           const below = top + 1 + box.height - scroll.height
           if (by > 0 && below > 0) return scroll.scrollBy(Math.min(by, below))
