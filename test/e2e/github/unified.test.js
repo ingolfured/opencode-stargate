@@ -100,8 +100,8 @@ test("an unmatched branch stays local, reuses the miss and manual refresh finds 
   assert.equal(await box.read("github-calls"), "GET pulls\n")
   data.pulls = [data["pulls/42"]]
   await save()
-  await ui.press("r", /PULL REQUEST #42/)
-  assert.match(ui.screen(), /timeout = 2000/)
+  // Manual refresh reloads the local patch and PR context independently.
+  await ui.press("r", (s) => s.includes("PULL REQUEST #42") && s.includes("timeout = 2000"))
 })
 test("slash sgg opens the picker directly and Alt+R closes a picked PR", async (t) => {
   const { box, ui } = await start(t, () => {})
