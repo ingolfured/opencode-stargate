@@ -6,13 +6,19 @@ import { sourceColumn, identifierAt, wrapOffset } from "../common/navigation.js"
 import { lineHistory } from "../git/inspect.js"
 import { linkFile, mergeBase, prLink } from "../github/investigate.js"
 import { accountInfo } from "../github/login.js"
-import { commitFiles } from "../github/pulls.js"
 import { agentPrompt } from "../common/prompt.js"
 import { pullSource } from "./feedback.js"
 import { workflows } from "./workflows.js"
 import { symbolPeek } from "../common/peek.js"
 import { target as symbolTarget } from "./symbols.js"
-import { github, PullChoiceRequired, pullNumber, remote } from "../github/pulls.js"
+import {
+  type BranchLookup,
+  commitFiles,
+  github,
+  PullChoiceRequired,
+  pullNumber,
+  remote,
+} from "../github/pulls.js"
 import { githubLogin } from "./login.js"
 import { pullPicker } from "./picker.js"
 import { fitHints, type Pane } from "../common/help.js"
@@ -219,13 +225,16 @@ export function Review({
     if (!s || s.scope !== "branch" || s.branch.startsWith("detached ") || !s.head) return
     return JSON.stringify([s.root, s.remote, s.branch, s.head, s.upstream?.name, revision()])
   })
+  let forceLookup = false
+  let branchLookup: BranchLookup | undefined
   createEffect(() => {
     const key = lookup()
     setRelated(undefined)
     if (!key) return
     const info = untrack(repo)!
-    const job = new AbortController()
-    const { signal } = job
+    const request = { controller: new AbortController() }
+    branchLookup = request
+    const { signal } = request.controller
     // Let the first patch paint. Re-reading the worktree on a file event
     // shouldn't restart a pending request for the same branch.
     const timer = setTimeout(() => {
@@ -238,7 +247,7 @@ export function Review({
         },
         !forceLookup,
         auth,
-        true,
+        request,
       ).then(
         (s) => {
           if (!signal.aborted && s.pull?.sameRepo && !["Closed", "Merged"].includes(s.pull.merge))
@@ -252,10 +261,12 @@ export function Review({
     }, 80)
     onCleanup(() => {
       clearTimeout(timer)
-      job.abort()
+      if (branchLookup === request) {
+        branchLookup = undefined
+        request.controller.abort()
+      }
     })
   })
-  let forceLookup = false
   function retryLookup() {
     forceLookup = true
     rediscover((n) => n + 1)
@@ -769,10 +780,13 @@ export function Review({
     if (reason !== "checking")
       retryTimer = setTimeout(() => void refresh(), reason === "running" || reason === "queued" ? 2000 : 5000)
   }
-  type PRIntent = { path?: string; submit?: boolean; expected?: PullRef }
+  type PRIntent = { path?: string; submit?: boolean; expected?: PullRef; lookup?: BranchLookup }
   function openPublished(path?: string, submit = false) {
     const expected = related()?.pull
-    changeSource("github", undefined, undefined, { path, submit, expected })
+    // Transfer ownership of pending checks and discussion to the published view.
+    const lookup = expected ? branchLookup : undefined
+    if (lookup) branchLookup = undefined
+    changeSource("github", undefined, undefined, { path, submit, expected, lookup })
   }
   async function refresh(
     fetch?: "open" | "force",
@@ -785,6 +799,8 @@ export function Review({
     remember()
     loadJob?.abort()
     const { signal } = (loadJob = new AbortController())
+    const handoff = intent?.lookup
+    if (handoff) signal.addEventListener("abort", () => handoff.controller.abort(), { once: true })
     setLoading(true)
     setError("")
     let mode = scope()
@@ -829,6 +845,7 @@ export function Review({
           },
           fetch === "open",
           auth,
+          handoff,
         )
         if (signal.aborted) return
         const expected = intent?.expected

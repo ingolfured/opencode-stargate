@@ -120,6 +120,19 @@ test("successful last request, secondary limits and retry times are scoped to th
   )
   assert.equal(account.until(), now + 120000)
 })
+test("a branch preview is reusable only until GitHub views are invalidated", async (t) => {
+  const { repo, calls } = await setup(t)
+  const lookup = { controller: new AbortController() }
+  const open = (s) => github(repo, undefined, s, undefined, true, undefined, lookup)
+  const patch = await open(lookup.controller.signal)
+  const count = calls.length
+  assert.equal(await open(signal), patch)
+  assert.equal(calls.length, count)
+  invalidateViews()
+  assert.notEqual(await open(signal), patch)
+  assert.ok(calls.length > count)
+  assert.ok(lookup.controller.signal.aborted)
+})
 test("quick public reopens use no requests and refresh verifies mutable data without refetching unchanged files", async (t) => {
   const { repo, data, calls } = await setup(t, false)
   let now = Date.now()

@@ -59,6 +59,17 @@ test("Alt+R stays on the local line while PR pages arrive, S reviews only publis
   await ui.press(review, /Ask anything/)
   await assert.rejects(box.read("published"), { code: "ENOENT" })
 })
+test("opening the PR reuses the loaded patch and keeps pending discussion alive", async (t) => {
+  const { box, ui } = await start(t, (d) => (d.hold = "pulls/42/comments"))
+  await ui.press(review, /timeout = 2000/)
+  await ui.until(/PULL REQUEST #42/)
+  await ui.press("dp", /PR #42\s+Retry transient/)
+  await ui.until(/A published retry budget/)
+  await writeFile(join(box.home, "release"), "")
+  await ui.until(/1 open thread/)
+  assert.equal((await box.read("github-calls")).split("GET pulls/42/files\n").length - 1, 1)
+  await ui.press("t", /Can we keep/)
+})
 test("an unmatched branch stays local, reuses the miss and manual refresh finds a new PR", async (t) => {
   const { box, ui, data, save } = await start(t, (d) => (d.pulls = []))
   await ui.press(review, /timeout = 2000/)

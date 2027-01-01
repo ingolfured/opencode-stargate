@@ -374,6 +374,13 @@ export function invalidateViews() {
   unmatched.clear()
 }
 
+// A single panel can take over its branch preview while metadata is still loading.
+// Never share partially loaded views between panels or across credentials.
+export type BranchLookup = {
+  controller: AbortController
+  ready?: { key: string; generation: number; until: number; view: Comparison }
+}
+
 export async function github(
   repo: Repo,
   chosen: number | undefined,
@@ -381,7 +388,7 @@ export async function github(
   onUpdate?: (original: Pull, updated: Pull) => void,
   reopen = false,
   status?: AuthStatus,
-  background = false,
+  lookup?: BranchLookup,
 ): Promise<Comparison> {
   const slug = await remote(repo, signal)
   const client = await api(slug, signal, undefined, true, status)
@@ -394,6 +401,20 @@ export async function github(
     repo.head,
     chosen,
   ])
+  const generation = viewGeneration
+  const background = lookup?.controller.signal === signal
+  if (lookup?.ready && !background) {
+    const ready = lookup.ready
+    if (
+      reopen &&
+      !lookup.controller.signal.aborted &&
+      ready.generation === generation &&
+      ready.key === key &&
+      ready.until > Date.now()
+    )
+      return ready.view
+    lookup.controller.abort()
+  }
   for (const [id, entry] of recent) if (Date.now() - entry.time >= lifetime) recent.delete(id)
   if (background && reopen && (unmatched.get(key) ?? 0) > Date.now())
     throw new PullChoiceRequired("No single PR for this branch")
@@ -409,6 +430,7 @@ export async function github(
     return cached(saved, client.until())
   try {
     const view = await loadPull(repo, chosen, signal, slug, client, key, saved, onUpdate)
+    if (lookup && background) lookup.ready = { key, generation, until: Date.now() + 30000, view }
     unmatched.delete(key)
     return view
   } catch (e) {
