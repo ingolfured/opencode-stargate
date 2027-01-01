@@ -1,6 +1,6 @@
 # Developing Stargate
 
-Pull requests are welcome. Fork the repository, branch from `master` and open a PR against `master`. Keep each PR focused on one problem. For a large change, an issue is a good place to agree on scope first. Contributions are covered by the [MIT licence](LICENSE).
+Pull requests are welcome. Fork the repository, branch from `master` and open a PR against `master`. Aim for one user-facing change per PR, with its tests and documentation. Prefer fewer than 500 lines of production changes when practical. Split independent improvements and maintenance into separate PRs. For a large change, an issue is a good place to agree on scope first. Contributions are covered by the [MIT licence](LICENSE).
 
 Describe the user-visible change, how to reproduce it and the checks you ran. Mention any skipped or failing checks. A screenshot helps with terminal changes. Remove personal paths, tokens and conversation content before sharing.
 
@@ -45,7 +45,7 @@ The large-folder test creates and removes 100,000 empty files under the system t
 
 - Start with a failing test for the behaviour being changed. Use the [interaction guide](documentation/design/interaction.md) and [release checks](documentation/design/engineering.md#release-checks) to identify the intended behaviour.
 - Keep public OpenCode calls at the plugin boundary. Use host-supplied colours and runtime modules. Do not import private OpenCode components.
-- Update help and the keyboard guide when a binding changes. Preserve native drafts and test cancellation, including repeated Ctrl+C.
+- Keep global shortcuts to the three entry points (Alt+E, Alt+R and Alt+G). Prefer the existing Ctrl+K actions menu for new commands. Update help and the keyboard guide when a binding changes. Preserve native drafts and test cancellation, including repeated Ctrl+C.
 - Keep Git fixtures local and independent of the developer's remotes. Use disposable paths for editor tests.
 - Run `npm run verify` before review. Include the OpenCode version, terminal and exact reproduction keys for interactive changes.
 

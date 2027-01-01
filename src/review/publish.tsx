@@ -434,7 +434,7 @@ export function githubComposer(p: Input, ctrl: Controls) {
           <Show when={mode() === "list"}>
             <Show when={!pull()!.authenticated}>
               <text fg={warning()} wrapMode="word">
-                Drafts are local. Esc then Alt+L to sign in.
+                Drafts are local. Esc then Ctrl+K to sign in.
               </text>
             </Show>
             <Show when={pull()!.draft}>

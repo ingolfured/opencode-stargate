@@ -32,7 +32,7 @@ Press **?** for shortcuts, **Ctrl+G** while typing or **Esc** to go back. Featur
 
 Git powers branch review, ripgrep (`rg`) powers search and Vim enables editing. File browsing works without them. See the [installation guide](documentation/installation.md#from-npm) to check for updates, pin a version or uninstall.
 
-**GitHub sign-in (development build)** · Press **Alt+G** in a GitHub repository. If you see **Signed out**, press **Alt+L** or click **Sign in**. Press **y** to copy the one-time code and **Enter** to open GitHub. Approve GitHub CLI in the browser. Your PR or search refreshes automatically. Public PRs remain readable without signing in, subject to GitHub’s anonymous limits. [Setup and troubleshooting](documentation/github.md#sign-in-from-opencode)
+**GitHub sign-in (development build)** · Press **Alt+G** in a GitHub repository. If you see **Signed out**, click **Sign in** or choose **Ctrl+K → Sign in to GitHub**. Press **y** to copy the one-time code and **Enter** to open GitHub. Approve GitHub CLI in the browser. Your PR or search refreshes automatically. Public PRs remain readable without signing in, subject to GitHub’s anonymous limits. [Setup and troubleshooting](documentation/github.md#sign-in-from-opencode)
 
 ## Try it
 

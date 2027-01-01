@@ -51,7 +51,7 @@ A rendered table or heading can span several lines. Press `V` to select from the
 
 ### Check your account and request limits
 
-Press **Alt+I** in a PR, the PR picker or on a GitHub error screen. You can also choose **Ctrl+K → GitHub account & limits**. Press **Enter** to refresh the numbers. **Alt+I** or **Esc** returns you to your previous view.
+In a PR, the PR picker or on a GitHub error screen, choose **Ctrl+K → GitHub account & limits**. Press **Enter** to refresh the numbers. **Esc** returns you to your previous view.
 
 The panel shows your GitHub username and sign-in method or the shared public limit when signed out. **Requests** covers general GitHub API calls. PR searches and GraphQL points for review threads have [separate limits](https://docs.github.com/en/rest/rate-limit/rate-limit). Reset times use your local clock. Counts are a snapshot and can change as other tools use GitHub.
 
@@ -59,9 +59,9 @@ Stargate checks the balances only when you ask. It can reuse a verified username
 
 ### Sign in from OpenCode
 
-In the development build, **Alt+G** shows **Signed out · Alt+L Sign in** on the PR, the picker and the rate-limit screen. You can keep browsing public PRs without signing in.
+In the development build, **Alt+G** shows **Signed out · Sign in** on the PR, the picker and the rate-limit screen. You can keep browsing public PRs without signing in.
 
-1. Press **Alt+L** or click **Sign in**. If GitHub CLI is missing, **Enter** opens [its installation page](https://cli.github.com/). Install `gh` on the machine running OpenCode and press **r** to retry. Restart OpenCode if you changed its PATH.
+1. Click **Sign in** or choose **Ctrl+K → Sign in to GitHub**. If GitHub CLI is missing, **Enter** opens [its installation page](https://cli.github.com/). Install `gh` on the machine running OpenCode and press **r** to retry. Restart OpenCode if you changed its PATH.
 2. Press **y** to copy the one-time code or type it yourself. Press **Enter** to open [GitHub device activation](https://github.com/login/device). If the browser cannot open, use that link on another device.
 3. Only enter a code you requested yourself. Confirm your account and review the permissions for GitHub CLI. Once you approve, Stargate reloads your PR or search, keeping the filters. **Esc** cancels a pending attempt. Signing in never submits a review.
 
@@ -71,7 +71,7 @@ In the development build, **Alt+G** shows **Signed out · Alt+L Sign in** on the
 
 If you browse without signing in, GitHub shares [60 requests per hour](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) across your public IP. For frequent use, sign in once with the GitHub CLI using `gh auth login`. A browser sign-in alone does not authenticate the terminal.
 
-- **Signed out** means Stargate couldn’t find a login. Press **Alt+L** or run `gh auth login` in the same terminal and press **r**. If a launcher changes `XDG_CONFIG_HOME`, set `GH_CONFIG_DIR` to your usual GitHub CLI configuration directory before launching it.
+- **Signed out** means Stargate couldn’t find a login. Choose **Ctrl+K → Sign in to GitHub** or run `gh auth login` in the same terminal and press **r**. If a launcher changes `XDG_CONFIG_HOME`, set `GH_CONFIG_DIR` to your usual GitHub CLI configuration directory before launching it.
 - **Cached** shows when the review was loaded. In one OpenCode process, reopening a complete review reuses it for 30 seconds when signed in or two minutes when anonymous. Stargate keeps up to three recent views in memory, separated by login, checkout and revision. Switching accounts, changing branches or changing the local commit requires a fresh lookup.
 - **r** checks GitHub again. Unchanged revisions can reuse patches and commit lists. For signed-in reads, Stargate uses [conditional requests](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate) when available. A `304` response saves primary quota. Sending feedback and publishing still require live verification.
 - **r after** gives your local retry time. Until then Stargate skips blocked requests. A recent review can stay readable for up to an hour from its last successful load. **Alt+R** opens the local comparison at any time.
@@ -80,7 +80,7 @@ Stargate queries GitHub when you choose a GitHub action, including [issue lookup
 
 ## Submit a GitHub review
 
-The development build adds public reviews. In npm 0.0.1 GitHub access is read-only. To publish from this checkout, press **Alt+L** to sign in or supply a token with **Pull requests** write access to the target repository. Stargate uses the credentials described above. Restart OpenCode after changing its environment.
+The development build adds public reviews. In npm 0.0.1 GitHub access is read-only. To publish from this checkout, choose **Ctrl+K → Sign in to GitHub** or supply a token with **Pull requests** write access to the target repository. Stargate uses the credentials described above. Restart OpenCode after changing its environment.
 
 1. In the PR patch press **c** on a line. Use **V** and move before **c** for up to 100 lines on one side of one hunk. A comment on a deleted line targets the old side. A file-level **c** from the tree puts the filename and note in the Markdown summary, so all feedback can go in one [GitHub review](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request).
 2. Write Markdown. **Enter** inserts a newline. **Ctrl+S** saves locally, **Esc** keeps nonempty text, and **Ctrl+X** cancels the edit. **Ctrl+G** shows help while typing. A diamond marks files with drafts. Drafts survive restarts in the private review store for this worktree, repository and PR.

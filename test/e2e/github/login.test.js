@@ -6,8 +6,17 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { fixture, terminal } from "../../support/terminal.js"
 import { setupPR } from "../../support/github.js"
 
-const altG = "\x1bg",
-  altL = "\x1bl"
+const altG = "\x1bg"
+async function accountMenu(ui, action = "GitHub account & limits") {
+  await ui.press("\x0b", /GitHub account & limits/)
+  assert.doesNotMatch(ui.screen(), /Alt\+[IL]\b/)
+  // The chosen action may follow the PR, picker or sign-in actions.
+  const lines = ui.screen().split("\n")
+  const start = lines.findIndex((s) => s.includes("▶ "))
+  const end = lines.findIndex((s, i) => i >= start && s.includes(action))
+  assert.ok(start >= 0 && end >= start, ui.screen())
+  ui.key("j".repeat(end - start) + "\r")
+}
 const cli = `#!/bin/sh
 if [ "$2" = token ]; then
   [ -f "$HOME/approved" ] || exit 1
@@ -50,8 +59,12 @@ test("Alt+G sign-in from a rate limit opens only GitHub and automatically retrie
   await save()
   const ui = await terminal(t, box, 105, 26)
   await ui.press(altG, /GitHub rate limit/)
-  assert.match(ui.screen(), /Signed out · Alt\+L Sign in/)
-  await ui.press(altL, /TEST-1234/)
+  assert.match(ui.screen(), /Signed out · Sign in/)
+  await ui.press("\x1bi\x1bl\x0b", /GitHub account & limits/)
+  assert.doesNotMatch(await box.read("github-calls"), /GET rate_limit/)
+  await ui.press("\x1b", (s) => !s.includes("GitHub account & limits"))
+  await accountMenu(ui, "Sign in to GitHub")
+  await ui.until(/TEST-1234/)
   assert.doesNotMatch(ui.screen(), /unsafe-output|invalid.example/)
   await assert.rejects(box.read("opened"), { code: "ENOENT" })
   await assert.rejects(box.read("clipboard"), { code: "ENOENT" })
@@ -71,7 +84,7 @@ test("Alt+G picker sign-in preserves my requests, handles cancellation and accep
   const ui = await terminal(t, box, 106, 26)
   await ui.press(altG, /#73\s+Cap request/)
   await ui.press("\x12", /Sign in to GitHub or replace/)
-  const point = "0;" + (ui.screen().split("\n")[0].indexOf("Alt+L") + 2) + ";1"
+  const point = "0;" + (ui.screen().split("\n")[0].indexOf("Sign in") + 2) + ";1"
   await ui.press("\x1b[<" + point + "M\x1b[<" + point + "m", /TEST-1234/)
   await ui.press(
     "\x1b[200~ignored\x1b[201~\x1b",
@@ -79,7 +92,8 @@ test("Alt+G picker sign-in preserves my requests, handles cancellation and accep
   )
   await read(box, "stopped")
   assert.doesNotMatch(ui.screen(), /ignored/)
-  await ui.press(altL, /TEST-1234/)
+  await accountMenu(ui, "Sign in to GitHub")
+  await ui.until(/TEST-1234/)
   await approve()
   await ui.until(/#73\s+Cap request/)
   assert.match(ui.screen(), /Requested from me/)
@@ -91,7 +105,8 @@ test("missing GitHub CLI offers installation and retry, failed login stays priva
   const { box, install } = await setup(t, true)
   const ui = await terminal(t, box, 79, 22)
   await ui.press(altG, /PULL REQUEST/)
-  await ui.press(altL, /Enter Get CLI/)
+  await accountMenu(ui, "Sign in to GitHub")
+  await ui.until(/Enter Get CLI/)
   ui.key("\r")
   assert.equal(await read(box, "opened"), "https://cli.github.com/\n")
   await install("#!/bin/sh\necho unsafe-output >&2\nexit 1\n")
@@ -115,7 +130,8 @@ test("account panel is on demand, preserves a PR search and refreshes only limit
   await ui.press("\x0b", /GitHub account & limits/)
   await ui.press("\x1b", (s) => !s.includes("GitHub account & limits"))
   assert.doesNotMatch(await box.read("github-calls"), /GET (user|rate_limit)/)
-  await ui.press("\x1bi", /@reviewer\s+·\s+GitHub CLI/)
+  await accountMenu(ui)
+  await ui.until(/@reviewer\s+·\s+GitHub CLI/)
   assert.match(ui.screen(), /Requests +4,981 \/ 5,000 +\d\d:\d\d:\d\d/)
   assert.match(ui.screen(), /PR searches +20 \/ 30/)
   assert.match(ui.screen(), /GraphQL points +3,901 \/ 5,000/)
@@ -134,7 +150,8 @@ test("account panel is on demand, preserves a PR search and refreshes only limit
   assert.equal(calls.match(/GET rate_limit\n/g)?.length, 3)
   data.hold = "rate_limit"
   await save()
-  await ui.press("\x1bi", /Loading…  Esc Cancel/)
+  await accountMenu(ui)
+  await ui.until(/Loading…  Esc Cancel/)
   await ui.press("\x1b", (s) => !s.includes("GitHub account & limits"))
   await ui.press("\r", /PR #73/)
 })
@@ -146,8 +163,8 @@ test("signed-out account panel stays accessible at zero quota and opens the exis
   await save()
   const ui = await terminal(t, box, 78, 22)
   await ui.press(altG, /GitHub rate limit/)
-  await ui.press("\x0b", /GitHub account & limits/)
-  await ui.press("\r", /Shared public limit/)
+  await accountMenu(ui)
+  await ui.until(/Shared public limit/)
   assert.match(ui.screen(), /Requests +0 \/ 60/)
   assert.doesNotMatch(await box.read("github-calls"), /GET user/)
   await ui.press("j\r", /TEST-1234/)
@@ -155,7 +172,7 @@ test("signed-out account panel stays accessible at zero quota and opens the exis
   await read(box, "stopped")
 })
 
-test("Alt+I can open during branch discovery and toggle back to the automatic PR picker", async (t) => {
+test("account menu works during branch discovery and returns to the automatic PR picker", async (t) => {
   const { box, data, save, approve } = await setup(t)
   await approve()
   data.pulls = [data["pulls/73"]]
@@ -163,9 +180,10 @@ test("Alt+I can open during branch discovery and toggle back to the automatic PR
   await save()
   const ui = await terminal(t, box, 92, 24)
   await ui.press(altG, /GitHub PR/)
-  await ui.press("\x1bi", /@reviewer/)
+  await accountMenu(ui)
+  await ui.until(/@reviewer/)
   await writeFile(join(box.home, "release"), "")
   await ui.until(/No open PR for this branch/)
-  await ui.press("\x1bi", (s) => !s.includes("Refresh limits") && s.includes("#73"))
+  await ui.press("\x1b", (s) => !s.includes("Refresh limits") && s.includes("#73"))
   await ui.press("\x1b", /Ask anything/)
 })

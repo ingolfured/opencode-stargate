@@ -45,7 +45,7 @@ import {
   Show,
   untrack,
 } from "solid-js"
-import { copy, homeSender, isToggleKey, paste as clipboard, submit, type Props } from "../common/host.js"
+import { copy, homeSender, paste as clipboard, submit, type Props } from "../common/host.js"
 import { targetReady } from "./send.js"
 import { dirname } from "node:path"
 import { clamp, label, language } from "../common/files.js"
@@ -247,8 +247,7 @@ export function Review({
     ],
     pull: [
       "↑↓  Select a PR · Enter opens the row · Ctrl+K actions",
-      "Alt+I  GitHub account and limits",
-      "Alt+L  Sign in when browsing anonymously",
+      "Ctrl+K  Sign in or check GitHub account & limits",
       "Ctrl+R  Requested from me · recently updated first",
       "Tab  Open / merged / closed without merge / all",
       "Ctrl+A  Anyone / me / others · @  Find an author",
@@ -871,7 +870,7 @@ export function Review({
           e instanceof PullChoiceRequired &&
           !state() &&
           !menu() &&
-          (!locked() || ui.title() === accountTitle) &&
+          (!locked() || ui.title() === accountTitle || ui.title() === "GitHub") &&
           !asking()
         setState(undefined)
         setError(problem(e))
@@ -1188,26 +1187,29 @@ export function Review({
   createEffect(() => {
     if (waiting()) login.cancel()
   })
-  const accountKeys = () =>
+  const canLogin = () =>
+    signedIn() === false &&
     !waiting() &&
     !locked() &&
     !menuHelp() &&
     (menu() === "pull" || (remoteView() && !menu() && !asking() && visual() === undefined))
-  const canLogin = () => signedIn() === false && accountKeys()
+  const signIn = { name: "Sign in to GitHub", run: login.start }
   const accountTitle = "GitHub account & limits"
   function showAccount() {
     void ui.load(accountTitle, async (signal) => {
       const { authenticated, body } = await accountInfo(signal)
       const items: Choice[] = [{ name: "Refresh limits", run: showAccount }]
-      if (!authenticated) items.push({ name: "Sign in to GitHub", run: login.start })
+      if (!authenticated) items.push(signIn)
       return { title: accountTitle, width: 55, body: body + "\n", items }
     })
   }
-  const accountAction = { name: accountTitle, hint: "Alt+I", run: showAccount }
+  const accountActions = () => [
+    ...(signedIn() === false ? [signIn] : []),
+    { name: accountTitle, run: showAccount },
+  ]
   const remoteHelp = [
-    "Alt+I           GitHub account and limits",
-    "Alt+L           Sign in when browsing anonymously",
-    "Ctrl+K / Ctrl+O PR actions / selected file, commit or conversation",
+    "Ctrl+K          PR actions, sign-in and GitHub account & limits",
+    "Ctrl+O          Selected file, commit or conversation",
     ...navigation,
     "n               First diff from a PR page",
     "Description     m source/render · V select · y copy · yy copy",
@@ -1498,7 +1500,7 @@ export function Review({
     const s = reviewState(),
       pr = s?.pull
     if (!s) {
-      if (remoteView() && !loading()) ui.menu("GitHub", [accountAction], e)
+      if (remoteView()) ui.menu("GitHub", accountActions(), e)
       return
     }
     if (refreshingPR()) return
@@ -1523,7 +1525,7 @@ export function Review({
       { name: "Private review…", hint: "R", run: () => feedback.summary() },
     )
     if (feedback.thread()) options.push({ name: "Collapse or expand note", run: feedback.toggleThread })
-    if (pr) options.push(accountAction)
+    if (pr) options.push(...accountActions())
     ui.menu(pr ? "PR #" + pr.number : s.branch, options, e)
   }
   function fileMenu(r: ReviewRow, e?: MouseEvent) {
@@ -1610,10 +1612,10 @@ export function Review({
   function pickerActions(i: number, e?: MouseEvent) {
     const name = items()[i]
     if (menu() === "pull") {
-      if (picker.authors()) return ui.menu("GitHub", [accountAction], e)
+      if (picker.authors()) return ui.menu("GitHub", accountActions(), e)
       const number = Number(/^#(\d+)/.exec(name)?.[1]),
         slug = picker.page()?.slug
-      if (!number || !slug) return ui.menu("GitHub", [accountAction], e)
+      if (!number || !slug) return ui.menu("GitHub", accountActions(), e)
       ui.menu(
         "#" + number,
         [
@@ -1625,7 +1627,7 @@ export function Review({
             },
           },
           { name: "Copy PR link", run: () => copy("https://github.com/" + slug + "/pull/" + number) },
-          accountAction,
+          ...accountActions(),
         ],
         e,
       )
@@ -1859,11 +1861,6 @@ export function Review({
     if (login.active()) {
       if (!e.repeated) login.key(key)
       return
-    }
-    if (!e.repeated && isToggleKey(e, "l") && canLogin()) return void login.start()
-    if (!e.repeated && isToggleKey(e, "i")) {
-      if (ui.title() === accountTitle) return ui.close()
-      if (accountKeys()) return showAccount()
     }
     if (ui.active()) return ui.key(e)
     if (peek.active() && !waiting()) return void peek.key(key)
@@ -2369,7 +2366,7 @@ export function Review({
               if (e.button === 0) void login.start()
             }}
           >
-            <b>{(panel.width >= 74 ? "Signed out · " : "") + "Alt+L Sign in"}</b>
+            <b>{(panel.width >= 74 ? "Signed out · " : "") + "Sign in"}</b>
           </text>
         </Show>
         <Show when={!canLogin() && pull() && panel.width >= 104 && !publishing.badge() && !loading()}>
