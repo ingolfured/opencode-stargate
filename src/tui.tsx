@@ -16,11 +16,7 @@ function LocalPanel({ ctx, panel, switchView, review, github, linkedPR }: Props 
     if (!panel.focused || base() || e.eventType === "release") return
     e.preventDefault()
     e.stopPropagation()
-    if (
-      e.name === "escape" ||
-      e.name === "q" ||
-      (isToggleKey(e, github ? "g" : review ? "r" : "e") && !e.repeated)
-    )
+    if (e.name === "escape" || e.name === "q" || (isToggleKey(e, review ? "r" : "e") && !e.repeated))
       panel.close()
   }
   ctx.renderer.keyInput.prependListener("keypress", close)
@@ -169,18 +165,19 @@ export default Plugin.define({
           {
             id: isReview ? name : "stargate.explore",
             title: isGitHub
-              ? "Toggle Stargate GitHub"
+              ? "Browse pull requests in Stargate Review"
               : isReview
                 ? "Toggle Stargate Review"
                 : "Toggle Stargate Explorer",
             group: "Stargate",
             palette: true,
             slash: { name: isGitHub ? "sgg" : isReview ? "sgr" : "sge" },
-            bind: isGitHub ? "alt+g" : isReview ? "alt+r" : "alt+e",
+            ...(isGitHub ? {} : { bind: isReview ? "alt+r" : "alt+e" }),
             run: (_, event) => {
               if (event?.repeated) return
-              if (onPage(name)) return closePage()
-              if (ctx.ui.panel.current()?.name === name) return ctx.ui.panel.close()
+              if (onPage(name) || (name === review && onPage(github))) return closePage()
+              const active = ctx.ui.panel.current()?.name
+              if (active === name || (name === review && active === github)) return ctx.ui.panel.close()
               const input = ctx.renderer.currentFocusedRenderable
               if (event && ctx.keymap.mode.current() !== "base") return false
               if (event && input && "plainText" in input && input.plainText) return false

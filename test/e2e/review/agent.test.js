@@ -5,7 +5,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fixture, terminal } from "../../support/terminal.js"
 import { feature, git } from "../../support/review.js"
-import { setupPR } from "../../support/github.js"
+import { setupPR, openPR } from "../../support/github.js"
 
 // Keep the real OpenCode inbox, tool loop, streaming, idle marker and history.
 // Only the model is scripted, on loopback. The test controls the last token.
@@ -168,7 +168,7 @@ test("PR feedback opens a local diff only after the OpenCode agent commits twice
   )
   const ui = await terminal(t, box, 96, 24)
   await ui.until(/Stargate Loopback/)
-  await ui.press("\x1bg", /timeout = 750/)
+  await openPR(ui, /timeout = 750/)
   await ui.press("tc", /Save locally/)
   await ui.press("Keep the total within budget.\x1bOQ", /1 pending/)
   await ui.press("R", /Review summary/)
@@ -211,7 +211,7 @@ test("PR feedback opens a local diff only after the OpenCode agent commits twice
   data["pulls/42"].head.sha = sha
   data["pulls/42/commits"] = [{ sha }]
   await writeFile(join(box.home, "github.json"), JSON.stringify(data))
-  await ui.press("\x1bg", /Can we keep/)
+  await ui.press("dp", /Can we keep/)
   await ui.press("tap", /Reply as @reviewer/)
   assert.match(ui.screen(), /Test failures in tool output/)
   assert.match(ui.screen(), /Bounded the total timeout/)

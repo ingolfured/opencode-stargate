@@ -17,7 +17,6 @@ import {
 } from "../git/comparison.js"
 import {
   digest,
-  activeFixes,
   anchor,
   emptyBook,
   location,
@@ -672,7 +671,7 @@ export function reviewNotes(p: Input) {
           "You    " + clean(item.body),
           ...(item.reply ? ["Agent  " + label(item.reply.text)] : []),
           ...(item.quote && book().replies?.some((r) => r.id === item.quote!.id)
-            ? ["Reply draft · Alt+G → Discussion → a"]
+            ? ["Reply draft · d p → Discussion → a"]
             : []),
         ].join("\n"),
       )
@@ -1052,7 +1051,6 @@ export function reviewNotes(p: Input) {
     quote,
     quick: (q: Discussion) => quote(q, undefined, true),
     thread,
-    activeFixes: createMemo(() => activeFixes(book())),
     inline: createMemo(() => {
       const items = notes().get(p.change()?.file ?? "") ?? []
       return items.flatMap((n): Note[] => {

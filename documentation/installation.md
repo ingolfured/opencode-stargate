@@ -29,7 +29,7 @@ Install the tools for the features you use. The packaged plugin loads without a 
 
 | Feature                         | Programs on PATH                                                                                      |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Local and GitHub review         | Git. For private repos, [sign in via Alt+G → Ctrl+K](github.md#sign-in-from-opencode) or set a token. |
+| Local and GitHub review         | Git. For private repos, [sign in via Alt+R → Ctrl+K](github.md#sign-in-from-opencode) or set a token. |
 | Filename and text search        | ripgrep (`rg`)                                                                                        |
 | Editing                         | `vim`                                                                                                 |
 | Clipboard                       | `wl-copy` and `wl-paste` on Wayland or `xclip` on X11                                                 |

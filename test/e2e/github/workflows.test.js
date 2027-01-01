@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { join } from "node:path"
 import { writeFile } from "node:fs/promises"
 import { fixture, terminal } from "../../support/terminal.js"
-import { setupPR } from "../../support/github.js"
+import { setupPR, openPR } from "../../support/github.js"
 import { git } from "../../support/review.js"
 
 const actionsKey = "\x0b",
@@ -39,7 +39,7 @@ async function project(t, local = false) {
 }
 test("review actions inspect the pinned check, worktree, status and conversations without publishing", async (t) => {
   const { ui, box } = await project(t)
-  await ui.press("\x1bg", /PULL REQUEST/)
+  await openPR(ui, /PULL REQUEST/)
   await ui.until(/timeout = 750/)
   await ui.until(/keep the total retry/)
   const rows = ui.screen().split("\n")

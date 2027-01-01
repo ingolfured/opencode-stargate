@@ -36,6 +36,7 @@ export type Change = {
   newID?: string
   binary?: boolean
   untracked?: boolean
+  onDisk?: boolean
   patch?: string
 }
 export type Discussion = {
@@ -337,8 +338,10 @@ export async function compare(
     disk ? "--untracked-files=all" : "--untracked-files=normal",
   )
   const extras = new Set<string>()
+  const onDisk = new Set<string>()
   for (const item of status.split("\0")) {
     if (!item) continue
+    if (scope === "branch") onDisk.add(item.slice(3))
     const code = item.slice(0, 2)
     if (scope !== "committed" && (/U/.test(code) || code === "AA" || code === "DD"))
       return { ...state, problem: "Merge conflict in " + label(item.slice(3)) + ". Resolve it and press r." }
@@ -364,6 +367,7 @@ export async function compare(
   signal.throwIfAborted()
   const uncertain: Change[] = []
   state.files = changes(data, extras, disk ? uncertain : undefined)
+  if (onDisk.size) for (const f of state.files) if (onDisk.has(f.file)) f.onDisk = true
   if (uncertain.length) {
     for (const f of uncertain) {
       const bytes = await readDisk(root, f.file, 16 * 1024 * 1024, signal)

@@ -364,12 +364,14 @@ export class PullChoiceRequired extends Error {}
 // worktree and revision, and keep switching between a few PRs inexpensive.
 type Snapshot = { time: number; view: Comparison & { pull: Pull } }
 const recent = new Map<string, Snapshot>()
+const unmatched = new Map<string, number>()
 // Checks and discussion can finish after a write has invalidated the view.
 let viewGeneration = 0
 const lifetime = 3600000
 export function invalidateViews() {
   viewGeneration++
   recent.clear()
+  unmatched.clear()
 }
 
 export async function github(
@@ -379,6 +381,7 @@ export async function github(
   onUpdate?: (original: Pull, updated: Pull) => void,
   reopen = false,
   status?: AuthStatus,
+  background = false,
 ): Promise<Comparison> {
   const slug = await remote(repo, signal)
   const client = await api(slug, signal, undefined, true, status)
@@ -392,6 +395,8 @@ export async function github(
     chosen,
   ])
   for (const [id, entry] of recent) if (Date.now() - entry.time >= lifetime) recent.delete(id)
+  if (background && reopen && (unmatched.get(key) ?? 0) > Date.now())
+    throw new PullChoiceRequired("No single PR for this branch")
   const saved = recent.get(key)
   function cached(snapshot: Snapshot, retryAt?: number) {
     const { view, time } = snapshot
@@ -403,9 +408,15 @@ export async function github(
   )
     return cached(saved, client.until())
   try {
-    return await loadPull(repo, chosen, signal, slug, client, key, saved, onUpdate)
+    const view = await loadPull(repo, chosen, signal, slug, client, key, saved, onUpdate)
+    unmatched.delete(key)
+    return view
   } catch (e) {
     signal.throwIfAborted()
+    if (background && e instanceof PullChoiceRequired) {
+      if (unmatched.size >= 32) unmatched.delete(unmatched.keys().next().value!)
+      unmatched.set(key, Date.now() + 30000)
+    }
     if (saved && recent.get(key) === saved && e instanceof RateLimit) return cached(saved, e.until)
     if (recent.get(key) === saved) recent.delete(key)
     throw e

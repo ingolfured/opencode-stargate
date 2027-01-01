@@ -2,11 +2,10 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { writeFile } from "node:fs/promises"
-import { setupPR } from "../../support/github.js"
+import { setupPR, openPR } from "../../support/github.js"
 import { fixture, terminal } from "../../support/terminal.js"
 import { git } from "../../support/review.js"
-const altG = "\x1bg",
-  altR = "\x1br",
+const altR = "\x1br",
   esc = "\x1b",
   f2 = "\x1bOQ",
   publish = ":publish\r"
@@ -16,7 +15,7 @@ async function start(t, width = 104) {
   const save = (name, value) => writeFile(join(box.home, name + ".json"), JSON.stringify(value))
   const open = async () => {
     const ui = await terminal(t, box, width, 26)
-    await ui.press(altG, /Can we keep/)
+    await openPR(ui, /Can we keep/)
     return ui
   }
   return {
@@ -104,7 +103,7 @@ test("Space selects feedback privately, waits for idle and checks the actual fix
       " | Capped retries at 620 ms.\nTEST PASS | npm test | 6 passed",
   })
   await ui.press("r", /timeout = 620/)
-  await ui.press(altG, /◆ Reply/)
+  await ui.press("dp", /◆ Reply/)
   data["pulls/42/commits"] = [{ sha: data["pulls/42"].head.sha }]
   await save("github", data)
   await ui.press("\rgga", /Agent proposal/)

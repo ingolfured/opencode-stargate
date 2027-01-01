@@ -2,9 +2,11 @@
 
 ## Read a GitHub pull request
 
-Press **Alt+G** or **/sgg** for the current branch’s PR on GitHub.com. If the branch has no open PR, has several matches or you’re on a detached HEAD, Stargate opens the PR picker. Press **Esc** to return to OpenCode. If GitHub is unavailable, press **r** to retry.
+**Alt+R** opens Review. The local patch stays usable while Stargate looks up the branch on GitHub.com. A single match adds a Pull Request section above Changes. If there is no match, more than one match, or GitHub is unavailable, the local view stays in place. Reopening can reuse a recent lookup. Press **r** to refresh.
 
-From either Review screen, press **d** then **g** to switch PRs. Press **Ctrl+G** for shortcuts, **Enter** to open a row or **Esc** to go back. **Alt+R** returns to local Review.
+Select a PR page and press **Enter**, or use **d p** for the published diff. **S** opens a GitHub review against the published revision. A local **c** note stays private. To comment publicly on a line, choose the line on the published patch. **d a** returns to local changes. **Alt+R** closes Review from either source.
+
+Press **d g** to browse PRs, or **/sgg** straight from chat. The picker also opens if an explicit **d p** finds no single PR. Use **?** for shortcuts and **Esc** to go back.
 
 | Key                  | In the PR picker                                                                                                                             |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -59,7 +61,7 @@ Stargate checks the balances only when you ask. It can reuse a verified username
 
 ### Sign in from OpenCode
 
-In the development build, **Alt+G** shows **Signed out · Sign in** on the PR, the picker and the rate-limit screen. You can keep browsing public PRs without signing in.
+In the development build, Review shows **Signed out · Sign in** on the PR, the picker and the rate-limit screen. You can keep browsing public PRs without signing in.
 
 1. Click **Sign in** or choose **Ctrl+K → Sign in to GitHub**. If GitHub CLI is missing, **Enter** opens [its installation page](https://cli.github.com/). Install `gh` on the machine running OpenCode and press **r** to retry. Restart OpenCode if you changed its PATH.
 2. Press **y** to copy the one-time code or type it yourself. Press **Enter** to open [GitHub device activation](https://github.com/login/device). If the browser cannot open, use that link on another device.
@@ -74,7 +76,7 @@ If you browse without signing in, GitHub shares [60 requests per hour](https://d
 - **Signed out** means Stargate couldn’t find a login. Choose **Ctrl+K → Sign in to GitHub** or run `gh auth login` in the same terminal and press **r**. If a launcher changes `XDG_CONFIG_HOME`, set `GH_CONFIG_DIR` to your usual GitHub CLI configuration directory before launching it.
 - **Cached** shows when the review was loaded. In one OpenCode process, reopening a complete review reuses it for 30 seconds when signed in or two minutes when anonymous. Stargate keeps up to three recent views in memory, separated by login, checkout and revision. Switching accounts, changing branches or changing the local commit requires a fresh lookup.
 - **r** checks GitHub again. Unchanged revisions can reuse patches and commit lists. For signed-in reads, Stargate uses [conditional requests](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate) when available. A `304` response saves primary quota. Sending feedback and publishing still require live verification.
-- **r after** gives your local retry time. Until then Stargate skips blocked requests. A recent review can stay readable for up to an hour from its last successful load. **Alt+R** opens the local comparison at any time.
+- **r after** gives your local retry time. Until then Stargate skips blocked requests. A recent review can stay readable for up to an hour from its last successful load. **d a** opens the local comparison at any time.
 
 Stargate queries GitHub when you choose a GitHub action, including [issue lookup and PR preparation](workflows.md#prepare-a-pull-request) from local Review. It uses `GH_TOKEN`, `GITHUB_TOKEN` or your existing GitHub CLI login, in that order. Public repos work without signing in. Thread resolution requires an authenticated query and may be unavailable. The plugin stores private notes per worktree, repository and PR. Before sending from the PR, Stargate checks the revision and reloads quoted discussion. Changed or removed quotes block delivery. Use `x` to keep an outdated note as a draft, then refresh and select the updated discussion. If the branch or commit differs from your checkout, or the PR comes from a fork, it asks the agent for analysis only. This is a prompt instruction. Your agent retains its configured permissions.
 
@@ -98,8 +100,8 @@ To revise a draft, open **S** and use **j/k** to select it, **Enter** to visit i
 
 ## Verify GitHub feedback locally
 
-1. Use **Alt+G**, then **t** or the **Discussion** page. Choose comments with **j/k** and press **Space** on each to include it in a private agent request. Press **Space** again to deselect. For custom instructions use **C** and save with **Ctrl+S**. **R** then **P** previews the private handoff. Return to the summary and press **Ctrl+Enter** or type `:submit` and press Enter.
-2. On a matching branch and commit, Stargate takes a private checkpoint of the current files, including uncommitted edits. **Alt+R** waits for the entire prompt to finish and opens **Local fixes**. The diff includes every net change since sending, including commits and any edits made by other tools. It works before you push and without contacting GitHub. **Alt+G** still shows the published version.
+1. Use **Alt+R**, then **t** or the **Discussion** page. Choose comments with **j/k** and press **Space** on each to include it in a private agent request. Press **Space** again to deselect. For custom instructions use **C** and save with **Ctrl+S**. **R** then **P** previews the private handoff. Return to the summary and press **Ctrl+Enter** or type `:submit` and press Enter.
+2. On a matching branch and commit, Stargate takes a private checkpoint of the current files, including uncommitted edits. **Alt+R** waits for the entire prompt to finish and opens **Local fixes**. The diff includes every net change since sending, including commits and any edits made by other tools. It works before you push and without contacting GitHub. **d p** shows the published version.
 3. Check the original comment, agent response and patch together. Use **z** to resolve the private thread or **c** to follow up. Local fixes includes analysis replies in the same thread. If you press **z** on an earlier comment, check the newest reply before pressing **z** again. Each follow-up starts a fresh checkpoint. Use **R** to inspect all threads, including ones with no changed file. Resolving a thread here leaves GitHub unchanged.
 4. **d** then **f** returns to the PR fixes when a checkpoint is available. **d** then **All** shows your whole branch with its independent notes. Once all local threads are resolved, **Alt+R** returns to your last local source or All. The ordinary **Since last review** source keeps its own checkpoint.
 
@@ -122,7 +124,7 @@ In the development build, choose a comment in **Discussion** or **t** and press 
 
 For a matching checkout, Stargate asks OpenCode to test and commit scoped fixes locally and propose a separate reply per addressed comment. When the entire turn finishes, Stargate checks the cited hashes against up to 256 new commits since the local checkpoint. **◆ Reply** marks saved drafts. Open **a** to read the proposal and **r** to edit. Check the patch with **Alt+R** and the latest test report with **R** then **T**. The agent can make mistakes. Check its claims and remove any private details before publishing.
 
-Stargate never pushes. After you push the fixes, refresh **Alt+G** with **r**. A proposed reply can be published only if GitHub lists every cited commit on this PR. After a squash or rebase, select the original discussion entry, press **Ctrl+O** and choose **Replace cited commit**. Inspect the replacement patch, confirm the new reference and check the wording again. An incomplete listing or missing patch can block replacement. Keep the draft until you can verify the commit or write a fresh reply. Missing checkpoints, unverified commits, incomplete responses and analysis-only requests produce no new proposal. You can always draft a reply yourself.
+Stargate never pushes. After you push the fixes, refresh the published diff with **r**. A proposed reply can be published only if GitHub lists every cited commit on this PR. After a squash or rebase, select the original discussion entry, press **Ctrl+O** and choose **Replace cited commit**. Inspect the replacement patch, confirm the new reference and check the wording again. An incomplete listing or missing patch can block replacement. Keep the draft until you can verify the commit or write a fresh reply. Missing checkpoints, unverified commits, incomplete responses and analysis-only requests produce no new proposal. You can always draft a reply yourself.
 
 If the account, PR or comment changes during confirmation, refresh and review again. If delivery is uncertain, check GitHub before using `:posted` or `:unsent` in the conversation menu. Both commands update only the local record. Posting a reply and changing thread status always require separate confirmations.
 

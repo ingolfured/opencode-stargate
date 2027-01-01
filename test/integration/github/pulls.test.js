@@ -356,7 +356,7 @@ test("PR lookup fails closed for ambiguity, missing access, rate limit, bad resp
     openPulls(repo, signal),
     (error) =>
       error.message.includes("retry after " + new Date(reset * 1000).toTimeString().slice(0, 8)) &&
-      error.message.includes("Alt+R"),
+      error.message.includes("d a local changes"),
   )
   now = reset * 1000 + 1
   data.pulls = () => new Response("no json")

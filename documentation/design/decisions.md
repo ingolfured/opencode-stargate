@@ -38,8 +38,8 @@ This is the record of product decisions before implementation. The check IDs ref
 
 | ID | Decision | Where to check |
 | --- | --- | --- |
-| Q16 | **Two ways to reach a pull request.** Keep `Alt+R` and `/sgr` local by default. Offer GitHub through the Review source picker and a separate, optional `Alt+G` or `/sgg` dashboard. The dashboard can be removed without losing PR access in Review. | [GitHub access](interaction.md#github-access) |
-| Q17 | **Current branch only on entry.** Open the branch’s PR directly. Show CI status, available thread counts, approvals and merge conflicts in one view. Leave logs out. Omit repository and personal dashboard tabs. | [GitHub access](interaction.md#github-access) |
+| Q16 | **One Review.** Alt+R toggles Review from any source. Open the PR picker with **d g** or **/sgg**. | [GitHub access](interaction.md#github-access) |
+| Q17 | **Current branch only on entry.** Show the local patch first and attach a unique matching PR in the background. Show CI status, available thread counts, approvals and merge conflicts in one view. Leave logs out. Omit repository and personal dashboard tabs. | [GitHub access](interaction.md#github-access) |
 | Q18 | **Read-only first.** Browse PRs, patches and comments. Keep notes and viewed marks private. Send only on an explicit request to the OpenCode agent. Q20 extends this initial milestone with explicit human review submission. | [GitHub access](interaction.md#github-access) |
 | Q19 | **Verify PR feedback before pushing.** Capture local files for a matching PR, await the final OpenCode result, then open the net diff in `Alt+R`. Bind local verification to the worktree, branch, remote and PR. Preserve the independent local review. | [Verify PR fixes](review.md#verify-pr-fixes) |
 | Q20 | **Separate GitHub and agent feedback.** In PR diffs, `c` drafts GitHub feedback and `C` creates private agent notes. `S` opens GitHub review, `R` opens private feedback. Only publish from a checked preview. Request changes keeps the PR open. | [Submit a review](../github.md#submit-a-github-review) |

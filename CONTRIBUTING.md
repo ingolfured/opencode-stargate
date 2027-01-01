@@ -45,7 +45,7 @@ The large-folder test creates and removes 100,000 empty files under the system t
 
 - Start with a failing test for the behaviour being changed. Use the [interaction guide](documentation/design/interaction.md) and [release checks](documentation/design/engineering.md#release-checks) to identify the intended behaviour.
 - Keep public OpenCode calls at the plugin boundary. Use host-supplied colours and runtime modules. Do not import private OpenCode components.
-- Keep global shortcuts to the three entry points (Alt+E, Alt+R and Alt+G). Prefer the existing Ctrl+K actions menu for new commands. Update help and the keyboard guide when a binding changes. Preserve native drafts and test cancellation, including repeated Ctrl+C.
+- Keep global shortcuts to the two entry points (Alt+E and Alt+R). Prefer the existing Ctrl+K actions menu for new commands. Update help and the keyboard guide when a binding changes. Preserve native drafts and test cancellation, including repeated Ctrl+C.
 - Keep Git fixtures local and independent of the developer's remotes. Use disposable paths for editor tests.
 - Run `npm run verify` before review. Include the OpenCode version, terminal and exact reproduction keys for interactive changes.
 

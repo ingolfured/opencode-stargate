@@ -4,20 +4,19 @@ import { join } from "node:path"
 import { writeFile } from "node:fs/promises"
 import { fixture, terminal } from "../../support/terminal.js"
 import { git } from "../../support/review.js"
-import { setupPR } from "../../support/github.js"
+import { setupPR, openPR } from "../../support/github.js"
 
-const altG = "\x1bg",
-  altR = "\x1br",
+const altR = "\x1br",
   esc = "\x1b",
   f2 = "\x1bOQ"
-test("GitHub is opt-in, keeps PRs separate and sends selected feedback privately", async (t) => {
+test("Review shows local files first, keeps PRs separate and sends selected feedback privately", async (t) => {
   const box = await fixture(t, { receiver: true, startHome: true })
   await setupPR(box)
   const before = await git(box.root, "status", "--porcelain=v1", "--branch")
   const ui = await terminal(t, box, 86, 24)
   await ui.press(altR, /timeout = 2000/)
-  await assert.rejects(box.read("github-calls"), { code: "ENOENT" })
-  await ui.press(altG, /timeout = 750/)
+  await ui.until(/PULL REQUEST #42/)
+  await ui.press("dp", /timeout = 750/)
   assert.match(ui.screen(), /#42\s+Retry transient/)
   await ui.until(/Checks failed.+1 open thread.+1 approval/)
   assert.doesNotMatch(ui.screen(), /timeout = 2000/)
@@ -27,7 +26,7 @@ test("GitHub is opt-in, keeps PRs separate and sends selected feedback privately
   await ui.press("\r", /new 2/)
   await ui.press("tc", /Save locally/)
   await ui.press("Assess this concern." + f2, /1 pending/)
-  await ui.press(altG, /Ask anything/)
+  await ui.press("\x1br", /Ask anything/)
   await ui.press(altR, /timeout = 2000/)
   assert.doesNotMatch(ui.screen(), /1 pending/)
   await ui.press("dg", /#73\s+Cap request/)
@@ -44,9 +43,8 @@ test("GitHub is opt-in, keeps PRs separate and sends selected feedback privately
     esc,
     (s) => !s.includes("Review summary") && s.includes("PR #73") && /PATCH\s+Esc Tree/.test(s),
   )
-  await ui.press(altG, /Ask anything/)
-  await ui.press("/sgg", /Toggle Stargate GitHub/)
-  await ui.press("\r", /1 pending/)
+  await ui.press("\x1br", /Ask anything/)
+  await openPR(ui, /1 pending/)
   await ui.press("R", /Review summary/)
   assert.match(ui.screen(), /acme\/relay #42 · Private feedback/)
   await ui.press("P", /Private GitHub review/)
@@ -54,14 +52,14 @@ test("GitHub is opt-in, keeps PRs separate and sends selected feedback privately
   const reply = async (value) => writeFile(join(box.home, "reply.json"), JSON.stringify(value))
   await reply({ running: true })
   await ui.press(":submit\r", /Stargate sandbox from Home/)
-  await ui.press(altG, /Agent working/)
+  await ui.press(altR, /Agent working/)
   const calls = await box.read("github-calls")
   await reply({ text: "#1 open - Keep the timeout below two seconds." })
-  await ui.until(/Keep the timeout/)
-  assert.equal(
-    (await box.read("github-calls")).split("GET pulls\n").length,
-    calls.split("GET pulls\n").length + 1,
-  )
+  await ui.until(/No local changes since PR feedback/)
+  await ui.press("R", /Keep the timeout/)
+  await ui.press(esc, (s) => !s.includes("Review summary"))
+  assert.equal(await box.read("github-calls"), calls)
+  await ui.press("dp", /PR #42/)
   const { text } = JSON.parse(await box.read("outbox"))
   assert.match(text, /acme\/relay#42/)
   assert.match(text, /total retry time/)
@@ -87,7 +85,7 @@ test("local PR fixes survive a restart, a second handoff and independent branch 
   await first.press(altR, /timeout = 2000/)
   await first.press("c", /Save locally/)
   await first.press("Independent branch note" + f2, /1 pending/)
-  await first.press(altG, /timeout = 750/)
+  await first.press("dp", /timeout = 750/)
   await first.press("tc", /Save locally/)
   await first.press("Keep the total below two seconds" + f2, /1 pending/)
   await first.press("R", /Review summary/)
@@ -125,12 +123,11 @@ test("local PR fixes survive a restart, a second handoff and independent branch 
   assert.match(ui.screen(), /timeout = 630/)
   assert.match(ui.screen(), /timeout = 500/)
   assert.doesNotMatch(ui.screen(), /timeout = 2000|Independent branch note/)
-  await ui.press(altG, /Alt\+R Local fixes/)
+  await ui.press("dp", /d f Local fixes/)
   await ui.press("Rz", /1\/1 resolved/)
   await ui.press(esc, (s) => !s.includes("Review summary") && s.includes("d f Local fixes"))
-  assert.doesNotMatch(ui.screen(), /Alt\+R Local fixes/)
   await ui.press("Rz", /#2.*addressed/)
-  await ui.press(esc, (s) => !s.includes("Review summary") && s.includes("Alt+R Local fixes"))
+  await ui.press(esc, (s) => !s.includes("Review summary") && s.includes("d f Local fixes"))
   await ui.press("Rz", /1\/1 resolved/)
   await ui.press(esc, (s) => !s.includes("Review summary") && s.includes("d f Local fixes"))
   await ui.press("df", /timeout = 500/)
@@ -151,7 +148,7 @@ test("an unanswered PR discussion stays actionable without a changed file", asyn
   const box = await fixture(t, { receiver: true, startHome: true })
   await setupPR(box)
   const ui = await terminal(t, box, 100, 25)
-  await ui.press(altG, /timeout = 750/)
+  await openPR(ui, /timeout = 750/)
   await ui.press("tc", /Save locally/)
   await ui.press("Check retries." + f2, /1 pending/)
   await ui.press("tjjc", /Save locally/)
@@ -187,7 +184,7 @@ test("GitHub opens the picker on an unmatched branch and keeps explicit picks in
   await setupPR(box)
   await git(box.root, "switch", "-qc", "unrelated")
   const ui = await terminal(t, box, 91, 24)
-  await ui.press(altG, /▸ #42.*Retry transient/)
+  await openPR(ui, /▸ #42.*Retry transient/)
   assert.match(ui.screen(), /#73.*Cap request/)
   assert.equal(await box.read("github-calls"), "GET pulls\nGET search/issues\n")
   await ui.press("cprqt", /▸ #73/)
@@ -196,8 +193,8 @@ test("GitHub opens the picker on an unmatched branch and keeps explicit picks in
   await ui.press("dg", /GitHub pull request · title/)
   await ui.press(esc, (s) => s.includes("timeout = 1500") && !s.includes("GitHub pull request · title"))
   assert.equal(await git(box.root, "branch", "--show-current"), "unrelated")
-  await ui.press(altG, /Ask anything/)
-  await ui.press(altG, /▸ #42/)
+  await ui.press("\x1br", /Ask anything/)
+  await openPR(ui, /▸ #42/)
   await ui.press("\x1bOP", /Review shortcuts · pull/)
   await ui.press(esc, /▸ #42/)
   await ui.press(esc, /Ask anything/)
@@ -209,7 +206,7 @@ test("a late unmatched lookup leaves a manually opened PR filter intact", async 
   data.hold = "pulls"
   await writeFile(join(box.home, "github.json"), JSON.stringify(data))
   const ui = await terminal(t, box, 90, 22)
-  await ui.press(altG, /GitHub PR/)
+  await openPR(ui, /GitHub PR/)
   await ui.press("dgmaya", /› maya/)
   await writeFile(join(box.home, "release"), "")
   await ui.until(
@@ -224,15 +221,15 @@ test("Empty branch and failed PR lookup are distinct and leave local Review avai
   data.pulls = []
   await update()
   const ui = await terminal(t, box, 90, 22)
-  await ui.press(altG, /No open PRs · enter #number/)
-  await ui.press(altR, /timeout = 2000/)
-  await ui.press(altG, /No open PRs · enter #number/)
-  await ui.press(altG, /Stargate sandbox/)
+  await openPR(ui, /No open PRs · enter #number/)
+  await ui.press(altR, /Stargate sandbox/)
+  await openPR(ui, /No open PRs · enter #number/)
+  await ui.press("\x1br", /Stargate sandbox/)
   delete data.pulls
   await update()
-  await ui.press(altG, /GitHub access denied/)
+  await openPR(ui, /GitHub access denied/)
   assert.doesNotMatch(ui.screen(), /GitHub pull request · title/)
-  await ui.press(altR, /timeout = 2000/)
+  await ui.press("da", /timeout = 2000/)
 })
 
 test("author lookup merges PR authors and contributors lazily and applies the chosen login", async (t) => {
@@ -241,7 +238,7 @@ test("author lookup merges PR authors and contributors lazily and applies the ch
   data.contributors = [{ login: "DevOn" }, { login: "sam" }]
   await writeFile(join(box.home, "github.json"), JSON.stringify(data))
   const ui = await terminal(t, box, 90, 22)
-  await ui.press(altG, /timeout = 750/)
+  await openPR(ui, /timeout = 750/)
   await ui.press("dg", /▸ #42/)
   assert.doesNotMatch(await box.read("github-calls"), /contributors/)
   await ui.press("@", /@DevOn/)
@@ -264,7 +261,7 @@ test("a delayed contributor list keeps the highlighted username selected", async
   data.contributors = [{ login: "devon" }]
   await writeFile(join(box.home, "github.json"), JSON.stringify(data))
   const ui = await terminal(t, box, 80, 22)
-  await ui.press(altG, /timeout = 750/)
+  await openPR(ui, /timeout = 750/)
   await ui.press("dg", /▸ #42/)
   await ui.press("@", /▸ @sam/)
   await ui.press("\x1b[B", /▸ @updates\[bot\]/)
@@ -281,7 +278,7 @@ test("load more keeps the active fuzzy search and makes older matches selectable
   ]
   await writeFile(join(box.home, "github.json"), JSON.stringify(data))
   const ui = await terminal(t, box, 78, 22)
-  await ui.press(altG, /100 \/ 101 loaded · 1 not loaded/)
+  await openPR(ui, /100 \/ 101 loaded · 1 not loaded/)
   await ui.press("cprqt", /No matches/)
   await ui.press("\x0c", /▸ #73/)
   assert.match(ui.screen(), /101 \/ 101 loaded/)
@@ -292,7 +289,7 @@ test("Ctrl+R shows my direct requests, restores an earlier filter and resets wit
   const box = await fixture(t, { receiver: true, startHome: true })
   const data = await setupPR(box)
   const ui = await terminal(t, box, 80, 24)
-  await ui.press(altG, /timeout = 750/)
+  await openPR(ui, /timeout = 750/)
   await ui.press("dg", /▸ #42/)
   assert.match(ui.screen(), /Ctrl\+R Requests/)
   await ui.press("\t\x01", /Tab merged\s+Ctrl\+A Me/)
@@ -316,7 +313,7 @@ test("PR picker shows missing counts, state, authors and explicit server search"
   data.total = 12000
   await writeFile(join(box.home, "github.json"), JSON.stringify(data))
   const ui = await terminal(t, box, 110, 26)
-  await ui.press(altG, /timeout = 750/)
+  await openPR(ui, /timeout = 750/)
   await ui.press("dg", /2 \/ 12000 loaded · 11998 not loaded/)
   assert.match(ui.screen(), /Ctrl\+L  Load up to 900 more/)
   await ui.press("\t", /Tab merged/)
@@ -340,7 +337,7 @@ test("PR selection survives help, opens the highlighted match and blocks a withd
   const box = await fixture(t, { receiver: true, startHome: true })
   const data = await setupPR(box)
   const ui = await terminal(t, box, 88, 22)
-  await ui.press(altG, /timeout = 750/)
+  await openPR(ui, /timeout = 750/)
   await ui.until((s) => s.includes("Checks failed") && s.includes("Can we keep the total"))
   // A changed base forces a new file list, so this refresh really blocks.
   data["pulls/42"].base.sha = "e".repeat(40)
@@ -377,7 +374,7 @@ test("an analysis reply on a local fix must be visible before resolving the thre
   await setupPR(box)
   const ui = await terminal(t, box, 90, 19)
   const reply = async (text) => writeFile(join(box.home, "reply.json"), JSON.stringify({ text }))
-  await ui.press(altG, /timeout = 750/)
+  await openPR(ui, /timeout = 750/)
   await ui.press("t", /Can we keep the total/)
   await ui.press("c", /Save locally/)
   await ui.press("Keep the total below two seconds." + f2, /1 pending/)
@@ -389,7 +386,7 @@ test("an analysis reply on a local fix must be visible before resolving the thre
   await ui.press(altR, /timeout = 600/)
   await ui.until(/Addressed · verify/)
   await ui.press(
-    altG,
+    "dp",
     (s) => s.includes("PR #42") && s.includes("Checks failed") && s.includes("timeout = 750"),
   )
   await ui.press("R", /Analysis only/)
@@ -420,7 +417,7 @@ test("an unrelated PR push keeps verified marks but invalidates pending comments
   const publish = async () => writeFile(join(box.home, "github.json"), JSON.stringify(data))
   await publish()
   const ui = await terminal(t, box, 112, 26)
-  await ui.press(altG, /timeout = 750/)
+  await openPR(ui, /timeout = 750/)
   await ui.press("C", /Save locally/)
   await ui.press("Verify this timeout." + f2, /1 pending/)
   await ui.press("m", /1\/2 viewed/)
@@ -445,7 +442,7 @@ test("unseen review follows each viewed file across a GitHub push and can restor
   const box = await fixture(t, { receiver: true, startHome: true })
   const data = await setupPR(box)
   const ui = await terminal(t, box, 106, 26)
-  await ui.press(altG, /timeout = 750/)
+  await openPR(ui, /timeout = 750/)
   await ui.press("m", /1\/2 viewed/)
   await ui.press("u", /UNSEEN/)
   assert.doesNotMatch(ui.screen(), /config.ts/)
