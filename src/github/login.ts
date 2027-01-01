@@ -17,13 +17,20 @@ export async function login(signal: AbortSignal, display: (code: string) => void
         GH_DEBUG: "",
       },
       signal,
-      timeout: 900000,
       stdio: ["ignore", "ignore", "pipe"],
     })
     // If an incompatible CLI does not supply a usable code, offer manual
     // login promptly instead of leaving the user waiting for device expiry.
     const startup = setTimeout(() => child.kill(), 25000)
-    child.once("close", () => clearTimeout(startup))
+    // Node 26.4 can keep spawn's built-in timeout alive after ENOENT.
+    // Own both timers so a missing CLI or cancellation releases them too.
+    const expiry = setTimeout(() => child.kill(), 900000)
+    function clearTimers() {
+      clearTimeout(startup)
+      clearTimeout(expiry)
+    }
+    child.once("error", clearTimers)
+    child.once("close", clearTimers)
     // Never forward CLI output, errors or arbitrary URLs to the renderer.
     let tail = ""
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {

@@ -1,4 +1,6 @@
 import test from "node:test"
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { writeFile } from "node:fs/promises"
@@ -20,6 +22,15 @@ async function isolate(t) {
   process.env.PATH = process.env.HOME = dir
   return (body) => writeFile(join(dir, "gh"), "#!/bin/sh\n" + body + "\n", { mode: 0o755 })
 }
+test("a missing GitHub CLI leaves no device-login timer holding the process open", async (t) => {
+  const home = await tempDirectory(t)
+  const script =
+    'import {login} from "./dist/github/login.js"; if (await login(new AbortController().signal,()=>{}) !== "missing") throw Error("Expected missing CLI")'
+  await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], {
+    env: { PATH: home, HOME: home },
+    timeout: 5000,
+  })
+})
 test("GitHub CLI sign-in only exposes the device code and checks the resulting credential", async (t) => {
   const install = await isolate(t)
   const signal = new AbortController().signal
