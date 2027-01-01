@@ -84,6 +84,8 @@ Stargate queries GitHub when you choose a GitHub action, including [issue lookup
 
 The development build adds public reviews. In npm 0.0.1 GitHub access is read-only. To publish from this checkout, choose **Ctrl+K → Sign in to GitHub** or supply a token with **Pull requests** write access to the target repository. Stargate uses the credentials described above. Restart OpenCode after changing its environment.
 
+When the local review summary shows a linked PR, press **Shift+S** or click **Submit review to GitHub**. This opens the review form for the published PR. Viewed marks and private notes stay local. To approve with a comment, press **b**, write the summary, save with **Ctrl+S**, then press **a** to preview the approval.
+
 1. In the PR patch press **c** on a line. Use **V** and move before **c** for up to 100 lines on one side of one hunk. A comment on a deleted line targets the old side. A file-level **c** from the tree puts the filename and note in the Markdown summary, so all feedback can go in one [GitHub review](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request).
 2. Write Markdown. **Enter** inserts a newline. **Ctrl+S** saves locally, **Esc** keeps nonempty text, and **Ctrl+X** cancels the edit. **Ctrl+G** shows help while typing. A diamond marks files with drafts. Drafts survive restarts in the private review store for this worktree, repository and PR.
 3. Press **S**, then choose **c** Comment, **a** Approve or **r** Request changes. Each opens a preview. If text is required, write it and press **Ctrl+S** to continue, or **Esc** to save for later. Request changes leaves the PR open. Choose Comment on your own PR or a draft PR.

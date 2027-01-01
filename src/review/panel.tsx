@@ -510,6 +510,8 @@ export function Review({
     sessionDir,
     height,
     state: reviewState,
+    prNumber: () => context()?.number,
+    openGitHubReview,
     change,
     preview,
     reading,
@@ -784,6 +786,10 @@ export function Review({
       retryTimer = setTimeout(() => void refresh(), reason === "running" || reason === "queued" ? 2000 : 5000)
   }
   type PRIntent = { path?: string; submit?: boolean; expected?: PullRef; lookup?: BranchLookup }
+  function openGitHubReview() {
+    if (pull()) publishing.summary()
+    else openPublished(current(), true)
+  }
   function openPublished(path?: string, submit = false) {
     const expected = related()?.pull
     // Transfer ownership of pending checks and discussion to the published view.
@@ -2125,7 +2131,7 @@ export function Review({
     }
     if (unseen() && !full() && (!preview() || preview()?.delta) && ["c", "C", "V"].includes(key))
       return notice("u Full patch to comment on original lines")
-    if (key === "S") return pull() ? publishing.summary() : openPublished(current(), true)
+    if (key === "S") return openGitHubReview()
     if (related() && key === "t") return openPublished("\0Discussion")
     if (pull() && key === "c") return publishing.comment()
     if (key === "R") return feedback.summary()
